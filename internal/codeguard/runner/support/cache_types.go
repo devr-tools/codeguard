@@ -3,8 +3,17 @@ package support
 import (
 	"sync"
 
+	checkSupport "github.com/devr-tools/codeguard/internal/codeguard/checks/support"
 	"github.com/devr-tools/codeguard/internal/codeguard/core"
 )
+
+// typeScriptSemanticSlots stores one semantic-runner result per target.
+// touched records the slots this scan read or wrote, so Save can drop slots of
+// targets that are no longer scanned. Guarded by the owning ScanCache's mu.
+type typeScriptSemanticSlots struct {
+	entries map[string]checkSupport.TypeScriptSemanticCacheEntry
+	touched map[string]bool
+}
 
 // ScanCache holds the persisted per-file findings cache plus the AI triage and
 // natural-language rule verdict caches. Its maps are guarded by mu so sections
@@ -15,7 +24,10 @@ type ScanCache struct {
 	entries       map[string]cacheEntry
 	triageVerdict map[string]core.AITriageCacheVerdict
 	nlRuleVerdict map[string]core.AINLRuleCacheVerdict
-	dirty         bool
+	// typeScriptSemantic holds one TypeScript semantic-runner result per
+	// target (see checkSupport.TypeScriptSemanticStore).
+	typeScriptSemantic typeScriptSemanticSlots
+	dirty              bool
 }
 
 type cacheFile struct {
@@ -23,6 +35,9 @@ type cacheFile struct {
 	Entries       map[string]cacheEntry                `json:"entries"`
 	TriageVerdict map[string]core.AITriageCacheVerdict `json:"triage_verdicts,omitempty"`
 	NLRuleVerdict map[string]core.AINLRuleCacheVerdict `json:"nl_rule_verdicts,omitempty"`
+	// TypeScriptSemantic is optional: a cache written before it existed loads
+	// with no entries, which only means one extra runner pass.
+	TypeScriptSemantic map[string]checkSupport.TypeScriptSemanticCacheEntry `json:"typescript_semantic,omitempty"`
 }
 
 type cacheEntry struct {

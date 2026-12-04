@@ -121,7 +121,13 @@ type Context struct {
 	// ParseScriptFile parses one supported non-Go file through the tree-sitter
 	// substrate. It is nil unless parsers.treesitter is "auto"; checks treat
 	// nil (and any error) as "use the native fallback path".
-	ParseScriptFile                func(path string, data []byte, lang ScriptLanguage) (*SyntaxTree, error)
+	ParseScriptFile func(path string, data []byte, lang ScriptLanguage) (*SyntaxTree, error)
+	// TypeScriptSemantic is the per-scan TypeScript semantic-runner session:
+	// it runs the Node analyzer at most once per target per scan and, when the
+	// scan cache is enabled, skips it entirely while every input the runner
+	// read is unchanged. Nil in unit-test contexts, where each call runs the
+	// analyzer.
+	TypeScriptSemantic             *TypeScriptSemanticSession
 	NewFinding                     func(FindingInput) core.Finding
 	FinalizeSection                func(id string, name string, findings []core.Finding) core.SectionResult
 	FinalizeSectionWithDiagnostics func(id string, name string, findings []core.Finding, diagnostics []core.Diagnostic) core.SectionResult

@@ -25,6 +25,9 @@ var typeScriptSemanticRunnerSecurity string
 //go:embed typescript_semantic_runner_taint.js
 var typeScriptSemanticRunnerTaint string
 
+//go:embed typescript_semantic_runner_inputs.js
+var typeScriptSemanticRunnerInputs string
+
 //go:embed typescript_semantic_runner_bootstrap.js
 var typeScriptSemanticRunnerBootstrap string
 
@@ -33,58 +36,53 @@ var typeScriptSemanticRunner = strings.Join([]string{
 	typeScriptSemanticRunnerDeadCodeReports,
 	typeScriptSemanticRunnerSecurity,
 	typeScriptSemanticRunnerTaint,
+	typeScriptSemanticRunnerInputs,
 	typeScriptSemanticRunnerBootstrap,
 }, "\n")
 
+var typeScriptSemanticRunnerDigest = func() string {
+	sum := sha256.Sum256([]byte(typeScriptSemanticRunner))
+	return hex.EncodeToString(sum[:])
+}()
+
+// AnalyzeTypeScriptTarget runs the semantic analyzer outside a scan, with no
+// memo and no persistent cache: every call spawns the runner.
 func AnalyzeTypeScriptTarget(ctx context.Context, target core.TargetConfig, cfg core.Config) (TypeScriptSemanticResults, bool, error) {
-	return analyzeTypeScriptTarget(ctx, target, cfg, nil)
+	return analyzeTypeScriptTarget(ctx, nil, target, cfg, nil)
 }
 
-func analyzeTypeScriptTarget(ctx context.Context, target core.TargetConfig, cfg core.Config, sourceFiles []string) (TypeScriptSemanticResults, bool, error) {
+func analyzeTypeScriptTarget(ctx context.Context, session *TypeScriptSemanticSession, target core.TargetConfig, cfg core.Config, sourceFiles []string) (TypeScriptSemanticResults, bool, error) {
 	libPath := discoverTypeScriptLibPath(target.Path)
 	if libPath == "" {
 		return TypeScriptSemanticResults{}, false, nil
 	}
-	input := newTypeScriptSemanticInput(target, cfg, libPath, sourceFiles)
-	cacheKey, err := typeScriptSemanticCacheKey(input)
-	if err != nil {
-		return TypeScriptSemanticResults{}, false, err
+	if session == nil {
+		session = NewTypeScriptSemanticSession(nil)
 	}
-	if cached, ok := cachedTypeScriptSemanticResults(cacheKey); ok {
-		return cached, true, nil
-	}
-
-	flight, leader := typeScriptSemanticFlightFor(cacheKey)
-	if !leader {
-		select {
-		case <-flight.done:
-			return flight.results, true, flight.err
-		case <-ctx.Done():
-			return TypeScriptSemanticResults{}, true, ctx.Err()
-		}
-	}
-
-	flight.results, flight.err = runTypeScriptSemanticRunner(ctx, input)
-	if flight.err == nil {
-		storeTypeScriptSemanticResults(cacheKey, flight.results)
-	}
-	typeScriptSemanticFinishFlight(cacheKey, flight)
-	return flight.results, true, flight.err
+	results, err := session.resolve(ctx, newTypeScriptSemanticInput(target, cfg, libPath, sourceFiles))
+	return results, true, err
 }
 
+// typeScriptSemanticCacheKey identifies one runner invocation: the runner
+// script itself plus every input field. File contents are deliberately not
+// part of it; a cached entry also records the content of every file the
+// runner read, and is reused only while all of them are unchanged.
 func typeScriptSemanticCacheKey(input typeScriptSemanticInput) (string, error) {
 	data, err := json.Marshal(input)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]), nil
+	hash := sha256.New()
+	_, _ = hash.Write([]byte(typeScriptSemanticRunnerDigest))
+	_, _ = hash.Write([]byte{0})
+	_, _ = hash.Write(data)
+	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
-func runTypeScriptSemanticRunner(ctx context.Context, input typeScriptSemanticInput) (TypeScriptSemanticResults, error) {
+func runTypeScriptSemanticRunner(ctx context.Context, input typeScriptSemanticInput) (typeScriptSemanticRunnerOutput, error) {
 	payload, err := json.Marshal(input)
 	if err != nil {
-		return TypeScriptSemanticResults{}, err
+		return typeScriptSemanticRunnerOutput{}, err
 	}
 	cmd := exec.CommandContext(ctx, "node", "-e", typeScriptSemanticRunner) //nolint:gosec // fixed node binary running an embedded constant script; input passed via stdin
 	cmd.Stdin = strings.NewReader(string(payload))
@@ -94,11 +92,11 @@ func runTypeScriptSemanticRunner(ctx context.Context, input typeScriptSemanticIn
 		if message == "" {
 			message = err.Error()
 		}
-		return TypeScriptSemanticResults{}, errors.New(message)
+		return typeScriptSemanticRunnerOutput{}, errors.New(message)
 	}
-	var results TypeScriptSemanticResults
+	var results typeScriptSemanticRunnerOutput
 	if err := json.Unmarshal(output, &results); err != nil {
-		return TypeScriptSemanticResults{}, err
+		return typeScriptSemanticRunnerOutput{}, err
 	}
 	return results, nil
 }
