@@ -261,6 +261,9 @@ func buildCheckContext(ctx context.Context, sc runnersupport.Context, baseFiles 
 		ScanTargetFilesWithDiagnostics: func(target core.TargetConfig, sectionID string, include func(string) bool, evaluator func(string, []byte) ([]core.Finding, []core.Diagnostic)) ([]core.Finding, []core.Diagnostic) {
 			return runnersupport.ScanTargetFilesWithDiagnostics(sc, target, sectionID, include, evaluator)
 		},
+		ScanCachedFiles: func(target core.TargetConfig, scan checkSupport.CachedFileScan) []checkSupport.CachedFileResult {
+			return runnersupport.ScanCachedFiles(sc, target, scan)
+		},
 		ParseGoFile: func(path string, data []byte) (*token.FileSet, *ast.File, error) {
 			return runnersupport.ParseGoFile(sc, path, data)
 		},

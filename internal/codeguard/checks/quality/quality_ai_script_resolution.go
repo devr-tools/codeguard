@@ -160,8 +160,8 @@ func (catalog scriptImportCatalog) hasInstalledPackage(root, file, packageName s
 	dir := filepath.Join(root, filepath.Dir(file))
 	root = filepath.Clean(root)
 	for {
-		if packageExists(filepath.Join(dir, "node_modules", filepath.FromSlash(packageName))) ||
-			pnpmPackageExists(filepath.Join(dir, "node_modules", ".pnpm"), packageName) {
+		if catalog.probe.packageExists(filepath.Join(dir, "node_modules", filepath.FromSlash(packageName))) ||
+			catalog.probe.pnpmPackageExists(filepath.Join(dir, "node_modules", ".pnpm"), packageName) {
 			return true
 		}
 		if filepath.Clean(dir) == root {
@@ -175,19 +175,18 @@ func (catalog scriptImportCatalog) hasInstalledPackage(root, file, packageName s
 	}
 }
 
-func packageExists(path string) bool {
-	info, err := os.Stat(path) //nolint:gosec // path is constructed under scan target
-	return err == nil && info.IsDir()
+func (probe *scriptFSProbe) packageExists(path string) bool {
+	return probe.stat(path).isDir
 }
 
-func pnpmPackageExists(store, packageName string) bool {
-	entries, err := os.ReadDir(store) //nolint:gosec // path is constructed under scan target
-	if err != nil {
+func (probe *scriptFSProbe) pnpmPackageExists(store, packageName string) bool {
+	names, ok := probe.readDirNames(store)
+	if !ok {
 		return false
 	}
 	want := filepath.FromSlash(filepath.Join("node_modules", packageName))
-	for _, entry := range entries {
-		if packageExists(filepath.Join(store, entry.Name(), want)) {
+	for _, name := range names {
+		if probe.packageExists(filepath.Join(store, name, want)) {
 			return true
 		}
 	}
@@ -207,7 +206,7 @@ func (catalog scriptImportCatalog) matchesTSConfigPath(root, file, specifier str
 			}
 			for _, target := range targets {
 				candidate := strings.ReplaceAll(target, "*", wildcard)
-				if resolveRelativeScriptImport(root, filepath.Join(config.dir, config.baseURL), candidate) {
+				if catalog.probe.resolveRelative(root, filepath.Join(config.dir, config.baseURL), candidate) {
 					return true
 				}
 			}

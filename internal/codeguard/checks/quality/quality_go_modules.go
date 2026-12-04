@@ -51,9 +51,21 @@ func (r *goModuleResolver) metadataForFile(rel string) goModuleMetadata {
 		defer r.mu.Unlock()
 	}
 	dir := filepath.Dir(filepath.Join(r.root, filepath.FromSlash(rel)))
+	// Every directory walked through without a go.mod resolves to whatever
+	// its nearest ancestor does, so the answer is remembered for all of them:
+	// a sibling file, or one in a subdirectory, then costs no further stats.
+	var walked []string
+	remember := func(metadata goModuleMetadata) goModuleMetadata {
+		if r.cache != nil {
+			for _, visited := range walked {
+				r.cache[visited] = metadata
+			}
+		}
+		return metadata
+	}
 	for {
 		if metadata, ok := r.cache[dir]; ok {
-			return metadata
+			return remember(metadata)
 		}
 		modPath := filepath.Join(dir, "go.mod")
 		if _, err := os.Stat(modPath); err == nil {
@@ -65,12 +77,13 @@ func (r *goModuleResolver) metadataForFile(rel string) goModuleMetadata {
 				metadata.modulePath = modules[0]
 			}
 			metadata.moduleDir = relativeModuleDir(r.root, dir)
-			r.cache[dir] = metadata
-			return metadata
+			walked = append(walked, dir)
+			return remember(metadata)
 		}
+		walked = append(walked, dir)
 		parent := filepath.Dir(dir)
 		if parent == dir || !pathWithin(parent, r.root) {
-			return goModuleMetadata{resolvable: append(append([]string{}, r.workspaceModules...), r.workspaceReplace...)}
+			return remember(goModuleMetadata{resolvable: append(append([]string{}, r.workspaceModules...), r.workspaceReplace...)})
 		}
 		dir = parent
 	}

@@ -112,11 +112,14 @@ func assertOnlyUnresolvedMutation(t *testing.T, analysis mutationAnalysis, langu
 }
 
 func TestUnresolvedMutationDiagnosticsAggregateSeparatelyByLanguage(t *testing.T) {
-	diagnostics := unresolvedMutationDiagnostics([]unresolvedMutationEvidence{
+	counts := unresolvedMutationCounts{}
+	counts.addEncoded(encodeUnresolvedMutationCounts([]unresolvedMutationEvidence{
 		{Language: "go", Line: 3, Operation: "assignment", Symbol: "first", Reason: "unknown"},
 		{Language: "c++", Line: 8, Operation: "assignment", Symbol: "second", Reason: "unknown"},
 		{Language: "go", Line: 13, Operation: "call", Symbol: "third", Reason: "unknown"},
-	})
+		{Line: 21, Operation: "call", Symbol: "unlabelled", Reason: "unknown"},
+	}))
+	diagnostics := unresolvedMutationDiagnostics(counts)
 	if len(diagnostics) != 2 {
 		t.Fatalf("diagnostics = %#v, want one per language", diagnostics)
 	}
@@ -155,7 +158,7 @@ func TestLanguageQualityAnalysisCollectsUnresolvedEvidenceWhenFindingScanIsCache
 	if len(analysis.findings) != 0 {
 		t.Fatalf("findings = %#v, want none", analysis.findings)
 	}
-	if len(analysis.unresolved) != 1 || analysis.unresolved[0].Language != "go" || analysis.unresolved[0].Symbol != "mystery" {
-		t.Fatalf("unresolved = %#v, want cached-scan-independent Go record", analysis.unresolved)
+	if len(analysis.unresolved) != 1 || analysis.unresolved["go"] != 1 {
+		t.Fatalf("unresolved = %#v, want cached-scan-independent Go count", analysis.unresolved)
 	}
 }

@@ -131,3 +131,10 @@ func cloneDiagnostics(diagnostics []core.Diagnostic) []core.Diagnostic {
 	copy(out, diagnostics)
 	return out
 }
+
+func cloneBytes(data []byte) []byte {
+	if len(data) == 0 {
+		return nil
+	}
+	return append([]byte(nil), data...)
+}

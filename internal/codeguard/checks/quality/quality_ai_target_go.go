@@ -13,12 +13,16 @@ import (
 )
 
 func goAITargetFindings(env support.Context, target core.TargetConfig) []core.Finding {
-	files := aiTargetSourceFiles(env, target, ".go")
+	include := aiTargetSourceSuffixes(".go")
+	files := listAITargetFiles(env, target, include)
 	if len(files) == 0 {
 		return nil
 	}
 	resolver := newGoModuleResolver(target.Path)
 	profile := goRepoStyleProfile(env, target, files)
+	if env.ScanCachedFiles != nil {
+		return cachedGoAIQualityFindings(env, target, include, files, &resolver, profile)
+	}
 	// Each file's analysis reads only its own source, the shared read-only
 	// profile and the mutex-guarded resolver, so the files are analysed on a
 	// bounded pool. Results land in a slot per file and are merged in file
@@ -154,15 +158,26 @@ func goFileAIQualityFindings(env support.Context, target core.TargetConfig, rel 
 	if err != nil {
 		return nil, nil
 	}
+	findings := make([]core.Finding, 0)
+	local, parsedFile := goFileLocalAIQualityFindings(env, rel, data, input)
+	if parsedFile != nil && aiCheckEnabled(env.Config.Checks.QualityRules.AIChecks.HallucinatedImport) {
+		findings = append(findings, goHallucinatedImportFindings(env, rel, parsedFile.fset, parsedFile.parsed, input.metadata)...)
+	}
+	return append(findings, local...), parsedFile
+}
+
+// goFileLocalAIQualityFindings runs the per-file AI quality checks that read
+// only the file and the target-wide styles in input: everything except the
+// hallucinated-import check, whose verdict also depends on the go.mod files
+// governing the file. It returns the parse (nil when the file does not
+// parse) for the import and package-level checks.
+func goFileLocalAIQualityFindings(env support.Context, rel string, data []byte, input goFileScanInput) ([]core.Finding, *goParsedFile) {
 	source := string(data)
 	checks := env.Config.Checks.QualityRules.AIChecks
-	findings := make([]core.Finding, 0)
+	var findings []core.Finding
 	var parsedFile *goParsedFile
 	if fset, parsed, err := support.ParseGoSource(env, rel, data); err == nil {
 		parsedFile = &goParsedFile{rel: rel, fset: fset, parsed: parsed}
-		if aiCheckEnabled(checks.HallucinatedImport) {
-			findings = append(findings, goHallucinatedImportFindings(env, rel, fset, parsed, input.metadata)...)
-		}
 		if aiCheckEnabled(checks.DeadCode) {
 			findings = append(findings, goDeadCodeFindings(env, rel, fset, parsed)...)
 			findings = append(findings, goUnreachableCodeFindings(env, rel, fset, parsed)...)
@@ -182,19 +197,39 @@ func goFileAIQualityFindings(env support.Context, target core.TargetConfig, rel 
 }
 
 func goHallucinatedImportFindings(env support.Context, file string, fset *token.FileSet, parsed *ast.File, metadata goModuleMetadata) []core.Finding {
-	findings := make([]core.Finding, 0)
+	return goImportRefFindings(env, file, goImportRefs(fset, parsed), metadata)
+}
+
+// goImportRef is one import of a parsed file: its path and position.
+type goImportRef struct {
+	path   string
+	line   int
+	column int
+}
+
+// goImportRefs lists parsed's imports in source order; it reads nothing but
+// the file, so it is cacheable per file.
+func goImportRefs(fset *token.FileSet, parsed *ast.File) []goImportRef {
+	refs := make([]goImportRef, 0, len(parsed.Imports))
 	for _, imp := range parsed.Imports {
-		importPath := strings.Trim(imp.Path.Value, `"`)
-		if goImportResolvable(importPath, metadata) {
+		pos := fset.Position(imp.Pos())
+		refs = append(refs, goImportRef{path: strings.Trim(imp.Path.Value, `"`), line: pos.Line, column: pos.Column})
+	}
+	return refs
+}
+
+func goImportRefFindings(env support.Context, file string, refs []goImportRef, metadata goModuleMetadata) []core.Finding {
+	findings := make([]core.Finding, 0)
+	for _, ref := range refs {
+		if goImportResolvable(ref.path, metadata) {
 			continue
 		}
-		pos := fset.Position(imp.Pos())
 		findings = append(findings, newQualityWarnFinding(env, support.WarnFindingInput{
 			RuleID:  "quality.ai.hallucinated-import",
 			Path:    file,
-			Line:    pos.Line,
-			Column:  pos.Column,
-			Message: fmt.Sprintf("import %q does not resolve against go.mod or the local module path", importPath),
+			Line:    ref.line,
+			Column:  ref.column,
+			Message: fmt.Sprintf("import %q does not resolve against go.mod or the local module path", ref.path),
 		}))
 	}
 	return findings
