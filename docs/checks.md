@@ -680,6 +680,8 @@ TypeScript semantic runtime:
 - native TypeScript and JavaScript built-ins use the TypeScript compiler API when `typescript.js` is available
 - discovery uses an explicitly trusted `CODEGUARD_TYPESCRIPT_LIB_PATH`, then the bundled VS Code TypeScript runtime; repository-local `node_modules` runtimes are never executed automatically
 - if no runtime is available, codeguard falls back to the lightweight parser-based checks for TypeScript and JavaScript
+- the compiler pass runs at most once per target per scan, shared by every section that uses it
+- with `cache.enabled: true`, its results are stored in the scan cache along with a manifest of every file the compiler read (content hash) and every path it probed (sources, `tsconfig`/`jsconfig` and their `extends`, `package.json`, declaration files, missing module candidates). A warm scan reuses the results without starting Node only if the runtime, the runner, the analysis settings, the corpus file list and every manifest entry are unchanged. Any edit, a new or deleted file the compiler looked for, or a different `typescript.js` triggers a fresh pass. Dead-code `projects`/`reports` patterns with a `*` wildcard are resolved by a directory walk the manifest cannot replay, so those targets are re-analyzed every scan. With `cache.enabled: false`, the pass runs on every scan
 
 Tree-sitter parsing (opt-in):
 - `parsers.treesitter: "auto"` (default `"off"`) routes the lightweight

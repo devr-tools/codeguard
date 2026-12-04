@@ -31,6 +31,9 @@ func Build(ctx context.Context, sc runnersupport.Context) []core.SectionResult {
 	// One resolver per scan: it memoizes a go.mod read and a directory listing
 	// per target, and sections consult it concurrently.
 	facades := runnersupport.NewSDKFacadeResolver(sc.Cfg)
+	// One TypeScript semantic session per scan: sections share its single
+	// runner flight per target, and it never outlives the scan's file state.
+	typeScriptSemantic := checkSupport.NewTypeScriptSemanticSession(runnersupport.TypeScriptSemanticStoreFor(sc))
 
 	enabled := make([]sectionDef, 0, len(sectionRegistry))
 	for _, def := range sectionRegistry {
@@ -51,7 +54,7 @@ func Build(ctx context.Context, sc runnersupport.Context) []core.SectionResult {
 			// Each section gets its own tagged Context (sharing every per-scan
 			// cache) so the corpus can attribute target listings to it.
 			sectionSC := sc.ForSection(def.id)
-			checkEnv := buildCheckContext(ctx, sectionSC, baseFiles, facades)
+			checkEnv := buildCheckContext(ctx, sectionSC, baseFiles, facades, typeScriptSemantic)
 			result, panicked := SafeRun(def.id, def.name, func() core.SectionResult {
 				return def.run(ctx, sectionSC, checkEnv)
 			})
@@ -212,7 +215,7 @@ func contextEnabled(sc runnersupport.Context) bool {
 // captured by the git-backed callbacks (ListChangedFiles, ReadBaseFile), whose
 // closure signatures carry no context of their own; they are only invoked
 // while Build's sections run, so the scan ctx is the correct lifetime.
-func buildCheckContext(ctx context.Context, sc runnersupport.Context, baseFiles *runnersupport.BaseFileReader, facades *runnersupport.SDKFacadeResolver) checkSupport.Context {
+func buildCheckContext(ctx context.Context, sc runnersupport.Context, baseFiles *runnersupport.BaseFileReader, facades *runnersupport.SDKFacadeResolver, typeScriptSemantic *checkSupport.TypeScriptSemanticSession) checkSupport.Context {
 	return checkSupport.Context{
 		Config:    sc.Cfg,
 		AIEnabled: sc.Opts.EnableAI || (sc.Cfg.AI.Enabled != nil && *sc.Cfg.AI.Enabled),
@@ -259,7 +262,8 @@ func buildCheckContext(ctx context.Context, sc runnersupport.Context, baseFiles 
 		ParseCLikeFile: func(path string, data []byte, lang checkSupport.CLikeLanguage) *checkSupport.ParsedFile {
 			return runnersupport.ParseCLikeFile(sc, path, data, lang)
 		},
-		ParseScriptFile: scriptFileParser(sc),
+		ParseScriptFile:    scriptFileParser(sc),
+		TypeScriptSemantic: typeScriptSemantic,
 		NewFinding: func(input checkSupport.FindingInput) core.Finding {
 			return runnersupport.NewFinding(sc, runnersupport.FindingInput{
 				RuleID:     input.RuleID,
