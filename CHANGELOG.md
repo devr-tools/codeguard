@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.13.0](https://github.com/devr-tools/codeguard/compare/v1.12.0...v1.13.0) (2026-12-04)
+
+
+### Features
+
+* **scan:** add -timings and -cpuprofile; fix benchmark harness warm-up and TS memo leaks ([d206fa1](https://github.com/devr-tools/codeguard/commit/d206fa1b1ab32cdf166a6a6c811b43af7c12ca6d))
+
+
+### Bug Fixes
+
+* resolve integration of the perf branches ([409d2ce](https://github.com/devr-tools/codeguard/commit/409d2cebbab12b8fbf062d1ed560f910b6ea46d7))
+
+
+### Performance Improvements
+
+* **cache:** serve whole-target passes from the per-file cache on warm runs ([d08ef08](https://github.com/devr-tools/codeguard/commit/d08ef08e75b325f58c9d61aec56d427207d26162))
+* **checks:** gate hot regexes behind literal prefilters ([e9f33b5](https://github.com/devr-tools/codeguard/commit/e9f33b53d4b3843ac47b4520abe9c8d0a716b3e5))
+* faster scans: persisted TS semantic cache, cached whole-target passes, leaner Go resolver, regex gates, -timings ([#204](https://github.com/devr-tools/codeguard/issues/204)) ([83019f4](https://github.com/devr-tools/codeguard/commit/83019f4b45fbcbfe389283d007cf1e8b8461434d))
+* **quality:** stop cloning package globals at every branch in the Go mutation resolver ([287861c](https://github.com/devr-tools/codeguard/commit/287861c72de37ef50cb7887e92c8484f5be4df6b))
+* **typescript:** persist semantic runner results in the scan cache, keyed on recorded inputs ([6d14ec9](https://github.com/devr-tools/codeguard/commit/6d14ec92d8ea78c14ff793063bc980ab2be7b1b4))
+
 ## [1.12.0](https://github.com/devr-tools/codeguard/compare/v1.11.0...v1.12.0) (2026-11-20)
 
 
