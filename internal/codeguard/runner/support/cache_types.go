@@ -36,6 +36,10 @@ type cacheEntry struct {
 	// Diagnostics are the per-file diagnostics an evaluator reported beside
 	// its findings (for example suppressed synthetic credential fixtures).
 	Diagnostics []core.Diagnostic `json:"diagnostics,omitempty"`
+	// Value is the opaque per-file payload of a CachedFileScan pass (for
+	// example evidence counts or import specifiers). Only those passes'
+	// section ids store one.
+	Value []byte `json:"value,omitempty"`
 }
 
 // scanCacheVersion is bumped whenever the on-disk cache layout or the meaning of

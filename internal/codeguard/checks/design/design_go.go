@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/devr-tools/codeguard/internal/codeguard/checks/support"
@@ -117,29 +118,30 @@ type goMethodSummary struct {
 
 func goMethodFindingsForTarget(env support.Context, target core.TargetConfig) []core.Finding {
 	summaries := make(map[string]*goMethodSummary)
-	env.VisitTargetFiles(target, func(rel string) bool {
-		return strings.HasSuffix(rel, ".go")
-	}, func(file string, data []byte) {
-		fset, parsed, err := support.ParseGoSource(env, file, data)
-		if err != nil {
-			return
+	// Each file's methods per receiver are cached; the summaries fold them in
+	// listing order, so the first file (and its first method) still names a
+	// receiver's position, exactly as a sequential visit did.
+	for _, result := range support.ScanCachedFiles(env, target, support.CachedFileScan{
+		SectionID: support.CacheSectionDesignGoMethods,
+		Include:   func(rel string) bool { return strings.HasSuffix(rel, ".go") },
+		Evaluate: func(file string, data []byte) support.CachedFileResult {
+			return support.CachedFileResult{Value: encodeGoFileMethods(goFileMethods(env, file, data))}
+		},
+	}) {
+		methods, ok := decodeGoFileMethods(result.Value)
+		if !ok {
+			methods = rereadGoFileMethods(env, target, result.Rel)
 		}
-		for _, decl := range parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Recv == nil || len(fn.Recv.List) == 0 {
-				continue
-			}
-			receiver := env.TypeName(fn.Recv.List[0].Type)
-			key := strings.Join([]string{filepath.ToSlash(filepath.Dir(file)), parsed.Name.Name, receiver}, "\x00")
+		for _, method := range methods {
+			key := strings.Join([]string{filepath.ToSlash(filepath.Dir(result.Rel)), method.packageName, method.receiver}, "\x00")
 			summary := summaries[key]
 			if summary == nil {
-				pos := fset.Position(fn.Pos())
-				summary = &goMethodSummary{receiver: receiver, path: file, line: pos.Line, column: pos.Column}
+				summary = &goMethodSummary{receiver: method.receiver, path: result.Rel, line: method.line, column: method.column}
 				summaries[key] = summary
 			}
-			summary.count++
+			summary.count += method.count
 		}
-	})
+	}
 
 	keys := make([]string, 0, len(summaries))
 	for key := range summaries {
@@ -162,6 +164,85 @@ func goMethodFindingsForTarget(env support.Context, target core.TargetConfig) []
 		}))
 	}
 	return findings
+}
+
+// goFileMethods is one file's method count per receiver type, in order of
+// each receiver's first method, with that method's position.
+type goFileMethod struct {
+	packageName string
+	receiver    string
+	line        int
+	column      int
+	count       int
+}
+
+func goFileMethods(env support.Context, file string, data []byte) []goFileMethod {
+	fset, parsed, err := support.ParseGoSource(env, file, data)
+	if err != nil {
+		return nil
+	}
+	var methods []goFileMethod
+	index := map[string]int{}
+	for _, decl := range parsed.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv == nil || len(fn.Recv.List) == 0 {
+			continue
+		}
+		receiver := env.TypeName(fn.Recv.List[0].Type)
+		if i, ok := index[receiver]; ok {
+			methods[i].count++
+			continue
+		}
+		pos := fset.Position(fn.Pos())
+		index[receiver] = len(methods)
+		methods = append(methods, goFileMethod{packageName: parsed.Name.Name, receiver: receiver, line: pos.Line, column: pos.Column, count: 1})
+	}
+	return methods
+}
+
+// encodeGoFileMethods writes each receiver as "<column> <count> <package>
+// <receiver>" at its line; the receiver goes last because it may hold spaces
+// (a generic type's parameter list).
+func encodeGoFileMethods(methods []goFileMethod) []byte {
+	items := make([]support.LineText, len(methods))
+	for i, method := range methods {
+		items[i] = support.LineText{Line: method.line, Text: fmt.Sprintf("%d %d %s %s", method.column, method.count, method.packageName, method.receiver)}
+	}
+	return support.EncodeLineTexts(items)
+}
+
+func decodeGoFileMethods(value []byte) ([]goFileMethod, bool) {
+	items, ok := support.DecodeLineTexts(value)
+	if !ok {
+		return nil, false
+	}
+	methods := make([]goFileMethod, 0, len(items))
+	for _, item := range items {
+		fields := strings.SplitN(item.Text, " ", 4)
+		if len(fields) != 4 {
+			return nil, false
+		}
+		column, columnErr := strconv.Atoi(fields[0])
+		count, countErr := strconv.Atoi(fields[1])
+		if columnErr != nil || countErr != nil {
+			return nil, false
+		}
+		methods = append(methods, goFileMethod{packageName: fields[2], receiver: fields[3], line: item.Line, column: column, count: count})
+	}
+	return methods, true
+}
+
+// rereadGoFileMethods recomputes a file's methods when its cached value does
+// not decode (only a hand-edited cache entry fails to).
+func rereadGoFileMethods(env support.Context, target core.TargetConfig, rel string) []goFileMethod {
+	if env.ReadTargetFile == nil {
+		return nil
+	}
+	data, err := env.ReadTargetFile(target, rel)
+	if err != nil {
+		return nil
+	}
+	return goFileMethods(env, rel, data)
 }
 
 func importFindings(env support.Context, facade support.SDKFacade, file string, fset *token.FileSet, parsed *ast.File) []core.Finding {

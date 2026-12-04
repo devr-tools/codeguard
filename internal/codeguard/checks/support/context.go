@@ -112,7 +112,11 @@ type Context struct {
 	// hook stores them in the cache entry instead. Reach it through the
 	// package-level helper so contexts without a cache keep working.
 	ScanTargetFilesWithDiagnostics func(target core.TargetConfig, sectionID string, include func(string) bool, evaluator func(string, []byte) ([]core.Finding, []core.Diagnostic)) ([]core.Finding, []core.Diagnostic)
-	ParseGoFile                    func(path string, data []byte) (*token.FileSet, *ast.File, error)
+	// ScanCachedFiles runs a CachedFileScan through the per-file findings
+	// cache. Call it via the package-level ScanCachedFiles helper, which
+	// evaluates every file when this hook is nil.
+	ScanCachedFiles func(target core.TargetConfig, scan CachedFileScan) []CachedFileResult
+	ParseGoFile     func(path string, data []byte) (*token.FileSet, *ast.File, error)
 	// ParseCLikeFile returns the structured C-like parse of one file through
 	// the per-scan corpus cache. The result is shared across sections and
 	// goroutines, so callers must treat it as read-only. Call it via

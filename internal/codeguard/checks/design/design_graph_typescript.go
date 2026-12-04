@@ -35,14 +35,27 @@ type pendingGraphEdge struct {
 func buildTypeScriptImportGraph(env support.Context, target core.TargetConfig) *moduleGraph {
 	graph := newModuleGraph("typescript")
 	pending := make([]pendingGraphEdge, 0)
-	env.VisitTargetFiles(target, isTypeScriptLikeFile, func(rel string, data []byte) {
+	// The specifiers are a pure function of each file's content, so a warm run
+	// replays them from the per-file cache instead of re-running every pattern
+	// over every file. Resolution reads the whole module set and runs below.
+	for _, result := range support.ScanCachedFiles(env, target, support.CachedFileScan{
+		SectionID: support.CacheSectionDesignTypeScriptImports,
+		Include:   isTypeScriptLikeFile,
+		Evaluate: func(_ string, data []byte) support.CachedFileResult {
+			return support.CachedFileResult{Value: encodeScriptImports(typeScriptImportSpecifiers(strings.ReplaceAll(string(data), "\r\n", "\n")))}
+		},
+	}) {
+		rel := result.Rel
 		module := typeScriptModuleKey(rel)
 		graph.addModule(module, rel)
-		source := strings.ReplaceAll(string(data), "\r\n", "\n")
-		for _, imp := range typeScriptImportSpecifiers(source) {
+		imports, ok := decodeScriptImports(result.Value)
+		if !ok {
+			imports = rereadScriptImports(env, target, rel)
+		}
+		for _, imp := range imports {
 			pending = append(pending, pendingGraphEdge{from: module, to: imp.specifier, file: rel, line: imp.line})
 		}
-	})
+	}
 	resolver := newTypeScriptImportResolver(graph)
 	env.VisitTargetFiles(target, isTypeScriptResolverMetadataFile, func(rel string, data []byte) {
 		indexTypeScriptResolverMetadata(resolver, rel, data)
@@ -53,6 +66,39 @@ func buildTypeScriptImportGraph(env support.Context, target core.TargetConfig) *
 		graph.addImport(edge.from, resolved, edge.file, edge.to, edge.line)
 	}
 	return graph
+}
+
+func encodeScriptImports(imports []scriptImport) []byte {
+	items := make([]support.LineText, len(imports))
+	for i, imp := range imports {
+		items[i] = support.LineText{Line: imp.line, Text: imp.specifier}
+	}
+	return support.EncodeLineTexts(items)
+}
+
+func decodeScriptImports(value []byte) ([]scriptImport, bool) {
+	items, ok := support.DecodeLineTexts(value)
+	if !ok {
+		return nil, false
+	}
+	imports := make([]scriptImport, len(items))
+	for i, item := range items {
+		imports[i] = scriptImport{specifier: item.Text, line: item.Line}
+	}
+	return imports, true
+}
+
+// rereadScriptImports recomputes a file's specifiers when its cached value
+// does not decode (only a hand-edited cache entry fails to).
+func rereadScriptImports(env support.Context, target core.TargetConfig, rel string) []scriptImport {
+	if env.ReadTargetFile == nil {
+		return nil
+	}
+	data, err := env.ReadTargetFile(target, rel)
+	if err != nil {
+		return nil
+	}
+	return typeScriptImportSpecifiers(strings.ReplaceAll(string(data), "\r\n", "\n"))
 }
 
 func typeScriptImportSpecifiers(source string) []scriptImport {

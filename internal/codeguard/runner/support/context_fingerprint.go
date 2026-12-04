@@ -3,6 +3,7 @@ package support
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -123,12 +124,12 @@ func bindFindingsToTarget(sc Context, target core.TargetConfig, findings []core.
 			continue
 		}
 		finding.TargetPath = target.Path
-		if len(sc.Cfg.Targets) < 2 {
+		if !hasDistinctTargetRoots(sc) {
 			continue
 		}
 		isAmbiguous, seen := ambiguous[finding.Path]
 		if !seen {
-			isAmbiguous = len(findingTargetPaths(sc, finding.Path)) > 1
+			isAmbiguous = distinctRoots(findingTargetPaths(sc, finding.Path)) > 1
 			ambiguous[finding.Path] = isAmbiguous
 		}
 		if isAmbiguous {
@@ -136,6 +137,32 @@ func bindFindingsToTarget(sc Context, target core.TargetConfig, findings []core.
 				findingIdentity(sc, target.Path, finding.RuleID, finding.Path, finding.Line)
 		}
 	}
+}
+
+// hasDistinctTargetRoots reports whether two configured targets have different
+// roots. Targets sharing one root (a TypeScript and a Python target over the
+// same checkout) read the same file for a path, so a fingerprint taken from
+// "the first target holding the path" is already the finding's own.
+func hasDistinctTargetRoots(sc Context) bool {
+	if len(sc.Cfg.Targets) < 2 {
+		return false
+	}
+	first := filepath.Clean(sc.Cfg.Targets[0].Path)
+	for _, target := range sc.Cfg.Targets[1:] {
+		if filepath.Clean(target.Path) != first {
+			return true
+		}
+	}
+	return false
+}
+
+// distinctRoots counts the different target roots among paths.
+func distinctRoots(paths []targetFilePath) int {
+	seen := make(map[string]struct{}, len(paths))
+	for _, candidate := range paths {
+		seen[filepath.Clean(candidate.root)] = struct{}{}
+	}
+	return len(seen)
 }
 
 // normalizedContext extracts the whitespace-normalized window of source lines

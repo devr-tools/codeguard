@@ -205,13 +205,14 @@ func collectCacheSectionUses(fset *token.FileSet, file *ast.File, constants map[
 					record(value.Args[index], name)
 				}
 			case *ast.CompositeLit:
-				if typeName(value.Type) != "TypeScriptTargetScan" {
+				scanType := typeName(value.Type)
+				if scanType != "TypeScriptTargetScan" && scanType != "CachedFileScan" {
 					return true
 				}
 				for _, elt := range value.Elts {
 					if kv, ok := elt.(*ast.KeyValueExpr); ok {
 						if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "SectionID" {
-							record(kv.Value, "TypeScriptTargetScan.SectionID")
+							record(kv.Value, scanType+".SectionID")
 						}
 					}
 				}
