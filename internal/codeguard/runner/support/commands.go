@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/devr-tools/codeguard/internal/codeguard/core"
+	"github.com/devr-tools/codeguard/internal/codeguard/scantiming"
 	"github.com/devr-tools/codeguard/internal/codeguard/trust"
 )
 
@@ -56,6 +57,7 @@ func runCommandCheck(ctx context.Context, dir string, check core.CommandCheckCon
 	if strings.Contains(command, string(filepath.Separator)) && !filepath.IsAbs(command) {
 		command = filepath.Join(dir, command)
 	}
+	defer scantiming.Start(ctx, scantiming.KindExternal, "command "+check.Name)()
 	cmd := exec.CommandContext(ctx, command, check.Args...) //nolint:gosec // command gated by trust.GuardConfigCommand above
 	cmd.Dir = dir
 	if len(env) > 0 {

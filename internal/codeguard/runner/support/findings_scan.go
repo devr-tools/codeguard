@@ -75,6 +75,8 @@ func ScanTargetFilesSequential(sc Context, target core.TargetConfig, sectionID s
 }
 
 func scanTargetFiles(sc Context, target core.TargetConfig, spec fileScanSpec) fileScanResult {
+	timing := sc.Timings.StartFilePass(spec.sectionID) // nil (no-op) unless -timings
+	defer timing.Done()
 	selected := selectedTargetFiles(sc, target, spec.include)
 	scanOne := func(file string) fileScanResult {
 		data, err := sc.corpusRead(target.Path, file)
@@ -99,9 +101,13 @@ func scanTargetFiles(sc Context, target core.TargetConfig, spec fileScanSpec) fi
 		if spec.dependencies != nil {
 			input.depsHash = spec.dependencies(file)
 		}
-		return cachedFileResult(sc, input, func() fileScanResult {
+		evaluated := false
+		result := cachedFileResult(sc, input, func() fileScanResult {
+			evaluated = true
 			return spec.evaluator(file, data)
 		})
+		timing.Count(evaluated)
+		return result
 	}
 	workers := 1
 	if spec.parallel {

@@ -20,6 +20,12 @@ type ScanOptions struct {
 	// IncludeSuppressed retains individually suppressed findings in the report.
 	// It does not mix them into section findings or alter section status.
 	IncludeSuppressed bool
+	// Timings records per-section, per-pass and per-subprocess wall time and
+	// adds a scan_timings artifact to the report. It is a scan option rather
+	// than a config key because the whole config feeds the scan cache's
+	// fallback fingerprint: a config toggle would invalidate cache entries and
+	// so change the very timings it measures.
+	Timings bool
 	// OnSectionComplete, when set, is invoked once per section as soon as that
 	// section finishes, enabling callers (e.g. the MCP server) to stream
 	// partial results. It is never serialized — json.Marshal errors on a

@@ -71,10 +71,18 @@ type scanRequest struct {
 	heapProfilePath   string
 	quiet             bool
 	sarifOutputPath   string
+	cpuProfilePath    string
+	timings           bool
 }
 
 func executeScan(stdout io.Writer, stderr io.Writer, req scanRequest) error {
 	cfg := req.cfg
+	// The CPU profile is opened before anything runs so a bad path fails the
+	// scan up front instead of after minutes of work.
+	stopCPUProfile, err := startCPUProfile(req.cpuProfilePath)
+	if err != nil {
+		return err
+	}
 	monitor := newScanMonitor(stderr, time.Now())
 	monitor.quiet = req.quiet
 	stopMonitoring := startScanMonitoring(monitor, strings.TrimSpace(req.heapProfilePath), scanHeartbeatInterval)
@@ -84,9 +92,10 @@ func executeScan(stdout io.Writer, stderr io.Writer, req scanRequest) error {
 		TargetPath:        req.targetPath,
 		EnableAI:          req.enableAI,
 		IncludeSuppressed: req.includeSuppressed,
+		Timings:           req.timings,
 		OnSectionComplete: monitor.writeSectionComplete,
 	})
-	monitorErr := stopMonitoring()
+	monitorErr := errors.Join(stopMonitoring(), stopCPUProfile())
 	if scanErr != nil {
 		return scanErr
 	}
@@ -104,6 +113,11 @@ func executeScan(stdout io.Writer, stderr io.Writer, req scanRequest) error {
 	}
 	if !req.quiet {
 		writePerformanceUpgradeHint(stdout, cfg)
+	}
+	// Printed last, after the report, so it is the final thing on the
+	// terminal; it goes to stderr, so machine-readable stdout is untouched.
+	if req.timings {
+		writeScanTimings(stderr, report)
 	}
 	return errors.Join(service.ReportGateError(report, cfg.Output.FailOn), monitorErr)
 }

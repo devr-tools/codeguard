@@ -41,4 +41,11 @@ type (
 
 	RepoLegibilityArtifact  = core.RepoLegibilityArtifact
 	RepoLegibilityComponent = core.RepoLegibilityComponent
+
+	ScanTimingsArtifact = core.ScanTimingsArtifact
+	ScanTimingEntry     = core.ScanTimingEntry
 )
+
+// ReportArtifactKindScanTimings is the kind (and id) of the artifact a scan run
+// with ScanOptions.Timings adds to its report.
+const ReportArtifactKindScanTimings = core.ReportArtifactKindScanTimings

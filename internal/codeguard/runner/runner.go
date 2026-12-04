@@ -10,6 +10,7 @@ import (
 	"github.com/devr-tools/codeguard/internal/codeguard/externalreports"
 	runnerchecks "github.com/devr-tools/codeguard/internal/codeguard/runner/checks"
 	runnersupport "github.com/devr-tools/codeguard/internal/codeguard/runner/support"
+	"github.com/devr-tools/codeguard/internal/codeguard/scantiming"
 )
 
 type Runner struct {
@@ -44,17 +45,26 @@ func RunWithOptions(ctx context.Context, cfg core.Config, opts core.ScanOptions)
 		return core.Report{}, err
 	}
 
+	timings := newScanTimings(opts)
+	ctx = scantiming.WithRecorder(ctx, timings)
+	stopPhase := timings.Start(scantiming.KindPhase, "setup")
 	sc, err := runnersupport.NewContext(ctx, cfg, opts)
+	stopPhase()
 	if err != nil {
 		return core.Report{}, err
 	}
 	defer sc.Close()
 
+	stopPhase = timings.Start(scantiming.KindPhase, "sections")
 	sections := runnerchecks.Build(ctx, sc)
+	stopPhase()
+	stopPhase = timings.Start(scantiming.KindPhase, "finalize")
 	// Score histories are recorded here, after every section has finalized,
 	// so the checks that compute the scores stay free of side effects.
 	scoreHistoryDiagnostics := runnersupport.RecordScoreHistories(sc)
+	stopTriage := timings.Start(scantiming.KindPhase, "ai-triage")
 	sections, triageArtifact := aitriage.Apply(ctx, sc.Cfg, sc.Opts, sections, sc.Cache)
+	stopTriage()
 	// External reports can contain scanner-provided evidence. Keep them out of
 	// optional AI triage and import them only after CodeGuard's native checks.
 	externalSections, err := externalreports.Import(sc.Cfg.ExternalReports)
@@ -98,8 +108,15 @@ func RunWithOptions(ctx context.Context, cfg core.Config, opts core.ScanOptions)
 	if opts.IncludeSuppressed {
 		report.SuppressedFindings = sc.Suppressed.Snapshot()
 	}
+	stopPhase()
 	if sc.Cache != nil {
+		stopSave := timings.Start(scantiming.KindPhase, "cache-save")
 		_ = sc.Cache.Save()
+		stopSave()
+	}
+	if timings != nil {
+		sc.Artifacts.Put(scanTimingsArtifact(timings))
+		report.Artifacts = sc.Artifacts.List()
 	}
 	return report, nil
 }

@@ -13,6 +13,7 @@ import (
 
 	checkSupport "github.com/devr-tools/codeguard/internal/codeguard/checks/support"
 	"github.com/devr-tools/codeguard/internal/codeguard/core"
+	"github.com/devr-tools/codeguard/internal/codeguard/scantiming"
 )
 
 // readCappedFile reads path but refuses to buffer more than maxScanFileBytes,
@@ -34,6 +35,7 @@ func readCappedFile(path string) ([]byte, error) {
 // cold slot compute it exactly once and every caller observes the same result.
 type fileCorpus struct {
 	mu                  sync.Mutex
+	timings             *scantiming.Recorder // nil unless the scan asked for timings
 	targets             map[string]*targetListing
 	maxFiles            int
 	reads               map[string]*fileRead
@@ -225,6 +227,7 @@ func (c *fileCorpus) list(root string, excludes []string, opts FileWalkOptions, 
 	c.mu.Unlock()
 
 	entry.once.Do(func() {
+		defer c.timings.Start(scantiming.KindWalk, filepath.Base(filepath.Clean(root)))()
 		var truncated bool
 		entry.files, truncated, entry.err = walkFilesBounded(root, excludes, opts, includeAll, c.maxFiles)
 		if truncated {

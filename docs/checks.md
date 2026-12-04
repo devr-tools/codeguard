@@ -2760,6 +2760,48 @@ reported a fail-level operational diagnostic (`scan.section.panic`,
 `scan.target-walk`, ...), because part of the repository was not analysed.
 `endTimeUtc` is the report timestamp.
 
+### Scan timings and profiling
+
+`codeguard scan -timings` records the wall time of every part of a scan and
+prints a table to stderr after the report, longest first. It works with every
+`-format`, and stdout stays machine-readable. Each row has a kind:
+
+- `phase`: runner phases (`setup`, which includes loading the cache;
+  `sections`; `finalize`; `ai-triage`; `cache-save`)
+- `section`: one check section, start to finish
+- `file_pass`: one per-file scan pass, named by its cache section id (for
+  example `security-secrets`), with `CACHE HIT/MISS` counts: files replayed from
+  the scan cache versus evaluated. With the cache off every file is a miss. A
+  pass that runs once per target shows one call per target
+- `target_pass`: a whole-target visit pass, named by the check function that
+  ran it (for example `design.buildTypeScriptImportGraph`)
+- `walk`: the file listing of a target directory, which runs once per target
+- `external`: a subprocess, for example `node typescript-semantic` (the
+  TypeScript semantic engine), `govulncheck`, `go build` (Go toolchain dead
+  code), `cargo`, `clang-format`, or `command <name>` for configured command
+  checks
+
+Sections and passes run concurrently, so totals add up to more than the wall
+time. A row's total is the time its unit was running, including time spent
+waiting for CPU. With `-format json`, the same data is in a `scan_timings`
+artifact (`wall_ms`, then `entries` with `kind`, `name`, `calls`, `total_ms`,
+`max_ms`, `cache_hits`, `cache_misses`). The artifact is only added when
+timings are requested, because its values change on every run. SDK callers set
+`ScanOptions.Timings`. There is no config key on purpose: the scan cache
+fingerprints the whole config, so a config toggle would invalidate cached
+results and change the timings it measures.
+
+`-cpuprofile <path>` writes a Go CPU profile of the scan, which you read with
+`go tool pprof <path>`. `-memprofile <path>` keeps a rolling heap profile. A
+CPU profile covers only the codeguard process. Subprocess time (the node
+TypeScript runner, govulncheck, toolchain builds) is not in it, so use
+`-timings` to see that time.
+
+```bash
+codeguard scan -config codeguard.yaml -timings -quiet
+codeguard scan -config codeguard.yaml -cpuprofile /tmp/codeguard.cpu.pprof
+```
+
 ## Custom rule packs
 
 Purpose:
