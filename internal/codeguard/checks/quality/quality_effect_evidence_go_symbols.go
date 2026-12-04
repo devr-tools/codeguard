@@ -4,6 +4,9 @@ type goScope struct {
 	id      goScopeID
 	parent  *goScope
 	symbols map[string]*goSymbol
+	// frozen marks a scope that never gains or rebinds a name, such as a
+	// package's shared global layer. Snapshots reuse it instead of copying.
+	frozen bool
 }
 
 func (scope *goScope) lookup(name string) *goSymbol {
@@ -16,8 +19,8 @@ func (scope *goScope) lookup(name string) *goSymbol {
 }
 
 func snapshotGoScope(scope *goScope) *goScope {
-	if scope == nil {
-		return nil
+	if scope == nil || scope.frozen {
+		return scope
 	}
 	snapshot := &goScope{id: scope.id, parent: snapshotGoScope(scope.parent), symbols: make(map[string]*goSymbol, len(scope.symbols))}
 	for name, symbol := range scope.symbols {
@@ -28,10 +31,34 @@ func snapshotGoScope(scope *goScope) *goScope {
 
 // goSymbolTable allocates scopes and symbols and resolves alias and content
 // ownership chains between symbols.
+//
+// Symbol IDs are dense and start at 1. The first len(base) IDs belong to a
+// shared, read-only package global layer (goGlobalLayer); the table's own
+// symbols follow. mutable lists, in allocation order, the symbols whose
+// bindings can change during a walk: every symbol except package globals,
+// which no walker ever rebinds. Branch snapshots cover only mutable symbols,
+// so their cost scales with the function's locals rather than with the
+// package's globals.
 type goSymbolTable struct {
-	nextID    int
 	nextScope goScopeID
-	symbols   map[int]*goSymbol
+	base      []*goSymbol
+	symbols   []*goSymbol
+	mutable   []*goSymbol
+}
+
+// symbol returns the symbol with id, or nil when no symbol has that ID.
+func (table *goSymbolTable) symbol(id int) *goSymbol {
+	if id <= 0 {
+		return nil
+	}
+	if id <= len(table.base) {
+		return table.base[id-1]
+	}
+	id -= len(table.base)
+	if id > len(table.symbols) {
+		return nil
+	}
+	return table.symbols[id-1]
 }
 
 func (table *goSymbolTable) newScope(parent *goScope) *goScope {
@@ -51,9 +78,11 @@ func (table *goSymbolTable) declare(scope *goScope, name string, kind goSymbolKi
 // allocate assigns symbol the next ID and registers it in the table without
 // binding a name in any scope.
 func (table *goSymbolTable) allocate(symbol *goSymbol) *goSymbol {
-	table.nextID++
-	symbol.ID = table.nextID
-	table.symbols[symbol.ID] = symbol
+	table.symbols = append(table.symbols, symbol)
+	symbol.ID = len(table.base) + len(table.symbols)
+	if symbol.Kind != goSymbolGlobal {
+		table.mutable = append(table.mutable, symbol)
+	}
 	return symbol
 }
 
@@ -64,7 +93,7 @@ func (table *goSymbolTable) resolveAlias(symbol *goSymbol) *goSymbol {
 			return nil
 		}
 		seen[symbol.ID] = true
-		symbol = table.symbols[symbol.AliasOf]
+		symbol = table.symbol(symbol.AliasOf)
 	}
 	return symbol
 }
@@ -77,11 +106,11 @@ func (table *goSymbolTable) resolveContentOwner(symbol *goSymbol) *goSymbol {
 		}
 		seen[symbol.ID] = true
 		if symbol.AliasOf != 0 {
-			symbol = table.symbols[symbol.AliasOf]
+			symbol = table.symbol(symbol.AliasOf)
 			continue
 		}
 		if symbol.ContentOf != 0 {
-			symbol = table.symbols[symbol.ContentOf]
+			symbol = table.symbol(symbol.ContentOf)
 			continue
 		}
 		return symbol
