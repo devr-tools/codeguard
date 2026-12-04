@@ -44,10 +44,10 @@ func readAITargetFile(env support.Context, target core.TargetConfig, rel string)
 	return os.ReadFile(filepath.Join(target.Path, rel)) //nolint:gosec // path resolved under the scan-target root
 }
 
-// aiTargetSourceFiles lists the target files whose lowercased path ends with
-// one of the given suffixes, honoring configured excludes.
-func aiTargetSourceFiles(env support.Context, target core.TargetConfig, suffixes ...string) []string {
-	return listAITargetFiles(env, target, func(rel string) bool {
+// aiTargetSourceSuffixes matches a path whose lowercased form ends with one of
+// suffixes.
+func aiTargetSourceSuffixes(suffixes ...string) func(string) bool {
+	return func(rel string) bool {
 		lower := strings.ToLower(rel)
 		for _, suffix := range suffixes {
 			if strings.HasSuffix(lower, suffix) {
@@ -55,5 +55,5 @@ func aiTargetSourceFiles(env support.Context, target core.TargetConfig, suffixes
 			}
 		}
 		return false
-	})
+	}
 }

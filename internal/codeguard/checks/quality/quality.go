@@ -3,7 +3,6 @@ package quality
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strconv"
 
 	"github.com/devr-tools/codeguard/internal/codeguard/checks/support"
@@ -15,11 +14,11 @@ func Run(ctx context.Context, env support.Context) core.SectionResult {
 }
 
 func runQualitySection(ctx context.Context, env support.Context) core.SectionResult {
-	var unresolved []unresolvedMutationEvidence
+	unresolved := unresolvedMutationCounts{}
 	var diagnostics []core.Diagnostic
 	findings := support.CollectTargetFindings(ctx, env, func(ctx context.Context, env support.Context, target core.TargetConfig) []core.Finding {
 		analysis := qualityTargetAnalysis(ctx, env, target)
-		unresolved = append(unresolved, analysis.unresolved...)
+		unresolved.merge(analysis.unresolved)
 		diagnostics = append(diagnostics, analysis.diagnostics...)
 		return analysis.findings
 	})
@@ -30,7 +29,7 @@ func runQualitySection(ctx context.Context, env support.Context) core.SectionRes
 
 type qualityTargetScan struct {
 	findings    []core.Finding
-	unresolved  []unresolvedMutationEvidence
+	unresolved  unresolvedMutationCounts
 	diagnostics []core.Diagnostic
 }
 
@@ -92,18 +91,8 @@ func qualityTrailingFindings(ctx context.Context, env support.Context, target co
 	return findings
 }
 
-func unresolvedMutationDiagnostics(unresolved []unresolvedMutationEvidence) []core.Diagnostic {
-	counts := make(map[string]int)
-	for _, evidence := range unresolved {
-		if evidence.Language != "" {
-			counts[evidence.Language]++
-		}
-	}
-	languages := make([]string, 0, len(counts))
-	for language := range counts {
-		languages = append(languages, language)
-	}
-	sort.Strings(languages)
+func unresolvedMutationDiagnostics(counts unresolvedMutationCounts) []core.Diagnostic {
+	languages := counts.languages()
 	diagnostics := make([]core.Diagnostic, 0, len(languages))
 	for _, language := range languages {
 		count := counts[language]

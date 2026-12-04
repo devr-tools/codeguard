@@ -100,11 +100,11 @@ func TestBuiltinGateCoversPatterns(t *testing.T) {
 		assertGateAdmitsPattern(t, privateKeyPattern, "privateKeyPattern", builtinGatePasses)
 	})
 	t.Run("name-based", func(t *testing.T) {
-		assertGateAdmitsPattern(t, secretPattern, "secretPattern", builtinGatePasses)
+		assertGateAdmitsPattern(t, secretPattern.re, "secretPattern", builtinGatePasses)
 	})
 	for _, pattern := range credentialPatterns {
 		t.Run(pattern.msg, func(t *testing.T) {
-			assertGateAdmitsPattern(t, pattern.re, pattern.msg, builtinGatePasses)
+			assertGateAdmitsPattern(t, pattern.pattern.re, pattern.msg, builtinGatePasses)
 		})
 	}
 }

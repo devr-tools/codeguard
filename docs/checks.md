@@ -680,6 +680,8 @@ TypeScript semantic runtime:
 - native TypeScript and JavaScript built-ins use the TypeScript compiler API when `typescript.js` is available
 - discovery uses an explicitly trusted `CODEGUARD_TYPESCRIPT_LIB_PATH`, then the bundled VS Code TypeScript runtime; repository-local `node_modules` runtimes are never executed automatically
 - if no runtime is available, codeguard falls back to the lightweight parser-based checks for TypeScript and JavaScript
+- the compiler pass runs at most once per target per scan, shared by every section that uses it
+- with `cache.enabled: true`, its results are stored in the scan cache along with a manifest of every file the compiler read (content hash) and every path it probed (sources, `tsconfig`/`jsconfig` and their `extends`, `package.json`, declaration files, missing module candidates). A warm scan reuses the results without starting Node only if the runtime, the runner, the analysis settings, the corpus file list and every manifest entry are unchanged. Any edit, a new or deleted file the compiler looked for, or a different `typescript.js` triggers a fresh pass. Dead-code `projects`/`reports` patterns with a `*` wildcard are resolved by a directory walk the manifest cannot replay, so those targets are re-analyzed every scan. With `cache.enabled: false`, the pass runs on every scan
 
 Tree-sitter parsing (opt-in):
 - `parsers.treesitter: "auto"` (default `"off"`) routes the lightweight
@@ -2757,6 +2759,48 @@ taint flow, is critical. A warn-level review item never rises above medium.
 reported a fail-level operational diagnostic (`scan.section.panic`,
 `scan.target-walk`, ...), because part of the repository was not analysed.
 `endTimeUtc` is the report timestamp.
+
+### Scan timings and profiling
+
+`codeguard scan -timings` records the wall time of every part of a scan and
+prints a table to stderr after the report, longest first. It works with every
+`-format`, and stdout stays machine-readable. Each row has a kind:
+
+- `phase`: runner phases (`setup`, which includes loading the cache;
+  `sections`; `finalize`; `ai-triage`; `cache-save`)
+- `section`: one check section, start to finish
+- `file_pass`: one per-file scan pass, named by its cache section id (for
+  example `security-secrets`), with `CACHE HIT/MISS` counts: files replayed from
+  the scan cache versus evaluated. With the cache off every file is a miss. A
+  pass that runs once per target shows one call per target
+- `target_pass`: a whole-target visit pass, named by the check function that
+  ran it (for example `design.buildTypeScriptImportGraph`)
+- `walk`: the file listing of a target directory, which runs once per target
+- `external`: a subprocess, for example `node typescript-semantic` (the
+  TypeScript semantic engine), `govulncheck`, `go build` (Go toolchain dead
+  code), `cargo`, `clang-format`, or `command <name>` for configured command
+  checks
+
+Sections and passes run concurrently, so totals add up to more than the wall
+time. A row's total is the time its unit was running, including time spent
+waiting for CPU. With `-format json`, the same data is in a `scan_timings`
+artifact (`wall_ms`, then `entries` with `kind`, `name`, `calls`, `total_ms`,
+`max_ms`, `cache_hits`, `cache_misses`). The artifact is only added when
+timings are requested, because its values change on every run. SDK callers set
+`ScanOptions.Timings`. There is no config key on purpose: the scan cache
+fingerprints the whole config, so a config toggle would invalidate cached
+results and change the timings it measures.
+
+`-cpuprofile <path>` writes a Go CPU profile of the scan, which you read with
+`go tool pprof <path>`. `-memprofile <path>` keeps a rolling heap profile. A
+CPU profile covers only the codeguard process. Subprocess time (the node
+TypeScript runner, govulncheck, toolchain builds) is not in it, so use
+`-timings` to see that time.
+
+```bash
+codeguard scan -config codeguard.yaml -timings -quiet
+codeguard scan -config codeguard.yaml -cpuprofile /tmp/codeguard.cpu.pprof
+```
 
 ## Custom rule packs
 

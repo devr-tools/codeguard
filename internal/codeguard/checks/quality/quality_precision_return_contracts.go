@@ -135,6 +135,9 @@ func partialResult(file string, fn precisionFunction) bool {
 	if standardGoResultErrorContract(fn) && !returnsNonZeroValueWithError(fn) {
 		return false
 	}
+	if !partialReturnGate(fn.Body) {
+		return false
+	}
 	for _, match := range partialReturnPattern.FindAllStringIndex(fn.Body, -1) {
 		if !returnLineIsNested(fn, bodyOffsetLine(fn, match[0])) {
 			return true

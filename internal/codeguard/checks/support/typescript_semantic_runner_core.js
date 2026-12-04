@@ -16,6 +16,7 @@ const directivePatterns = [
 ];
 
 function main() {
+  installInputRecorder();
   const programs = loadPrograms();
   for (const program of programs) {
     const checker = program.getTypeChecker();
@@ -47,6 +48,8 @@ function main() {
 
   analyzeDeadCodeReports(programs);
 
+  results.cacheable = runnerCacheable;
+  results.dependencies = runnerCacheable ? recordedRunnerInputs() : [];
   process.stdout.write(JSON.stringify(results));
 }
 
@@ -79,6 +82,10 @@ function loadProgramFromConfig(configPath) {
 }
 
 function loadProgramWithoutConfig() {
+  if (!input.source_files) {
+    // The roots come from a directory walk the input recorder cannot replay.
+    markUncacheable();
+  }
   const options = defaultCompilerOptions();
   applyDeadCodeCompilerOptions(options);
   return ts.createProgram({
@@ -165,6 +172,9 @@ function resolveConfiguredFiles(patterns, extensions, predicate) {
       }
       continue;
     }
+    // A wildcard is resolved against a directory walk the input recorder
+    // cannot replay, so a new matching file would go unnoticed.
+    markUncacheable();
     const candidates = ts.sys.readDirectory(targetPath, extensions, undefined, undefined);
     for (const candidate of candidates) {
       const relPath = normalizePath(path.relative(targetPath, candidate));

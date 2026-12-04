@@ -82,33 +82,44 @@ type goParsedFile struct {
 }
 
 func goUnusedPrivateFunctionFindings(env support.Context, packageFiles []goParsedFile) []core.Finding {
-	type declSite struct {
-		rel  string
-		pos  token.Position
-		name string
+	used := goPackageUsedIdentifiers(packageFiles)
+	findings := make([]core.Finding, 0, len(packageFiles))
+	for _, file := range packageFiles {
+		findings = append(findings, goUnusedPrivateFunctionFindingsInFile(env, file, used)...)
 	}
-	declared := make([]declSite, 0)
+	return findings
+}
+
+// goPackageUsedIdentifiers is the set of identifiers referenced anywhere in
+// packageFiles.
+func goPackageUsedIdentifiers(packageFiles []goParsedFile) map[string]struct{} {
 	used := map[string]struct{}{}
 	for _, file := range packageFiles {
-		for _, decl := range file.parsed.Decls {
-			fn, ok := decl.(*ast.FuncDecl)
-			if ok && goFuncEligibleForUnusedCheck(file.rel, fn) {
-				declared = append(declared, declSite{rel: file.rel, pos: file.fset.Position(fn.Name.Pos()), name: fn.Name.Name})
-			}
-		}
 		collectGoUsedIdentifiers(file.parsed, used)
 	}
-	findings := make([]core.Finding, 0)
-	for _, site := range declared {
-		if _, ok := used[site.name]; ok {
+	return used
+}
+
+// goUnusedPrivateFunctionFindingsInFile reports, in declaration order, the
+// private functions file declares that no file of its package references
+// (used is the package's goPackageUsedIdentifiers).
+func goUnusedPrivateFunctionFindingsInFile(env support.Context, file goParsedFile, used map[string]struct{}) []core.Finding {
+	var findings []core.Finding
+	for _, decl := range file.parsed.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || !goFuncEligibleForUnusedCheck(file.rel, fn) {
 			continue
 		}
+		if _, ok := used[fn.Name.Name]; ok {
+			continue
+		}
+		pos := file.fset.Position(fn.Name.Pos())
 		findings = append(findings, newQualityWarnFinding(env, support.WarnFindingInput{
 			RuleID:  "quality.ai.dead-code",
-			Path:    site.rel,
-			Line:    site.pos.Line,
-			Column:  site.pos.Column,
-			Message: fmt.Sprintf("private function %q is declared but never referenced within its package", site.name),
+			Path:    file.rel,
+			Line:    pos.Line,
+			Column:  pos.Column,
+			Message: fmt.Sprintf("private function %q is declared but never referenced within its package", fn.Name.Name),
 		}))
 	}
 	return findings

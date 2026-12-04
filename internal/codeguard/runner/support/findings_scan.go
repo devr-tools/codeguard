@@ -31,6 +31,8 @@ type fileScanSpec struct {
 type fileScanResult struct {
 	findings    []core.Finding
 	diagnostics []core.Diagnostic
+	// value is a CachedFileScan pass's opaque per-file payload.
+	value []byte
 }
 
 func findingsOnly(evaluator func(string, []byte) []core.Finding) func(string, []byte) fileScanResult {
@@ -75,6 +77,8 @@ func ScanTargetFilesSequential(sc Context, target core.TargetConfig, sectionID s
 }
 
 func scanTargetFiles(sc Context, target core.TargetConfig, spec fileScanSpec) fileScanResult {
+	timing := sc.Timings.StartFilePass(spec.sectionID) // nil (no-op) unless -timings
+	defer timing.Done()
 	selected := selectedTargetFiles(sc, target, spec.include)
 	scanOne := func(file string) fileScanResult {
 		data, err := sc.corpusRead(target.Path, file)
@@ -99,9 +103,13 @@ func scanTargetFiles(sc Context, target core.TargetConfig, spec fileScanSpec) fi
 		if spec.dependencies != nil {
 			input.depsHash = spec.dependencies(file)
 		}
-		return cachedFileResult(sc, input, func() fileScanResult {
+		evaluated := false
+		result := cachedFileResult(sc, input, func() fileScanResult {
+			evaluated = true
 			return spec.evaluator(file, data)
 		})
+		timing.Count(evaluated)
+		return result
 	}
 	workers := 1
 	if spec.parallel {
@@ -166,8 +174,15 @@ func scanTargetFilesInParallel(selected []string, workers int, scanOne func(stri
 }
 
 func cachedFileResult(sc Context, input fileScanInput, compute func() fileScanResult) fileScanResult {
+	result, _ := cachedFileResultWithHit(sc, input, compute)
+	return result
+}
+
+// cachedFileResultWithHit is cachedFileResult that also reports whether the
+// result was replayed from the cache rather than computed.
+func cachedFileResultWithHit(sc Context, input fileScanInput, compute func() fileScanResult) (fileScanResult, bool) {
 	if sc.Cache == nil {
-		return compute()
+		return compute(), false
 	}
 	configHash := sc.sectionConfigHash(input.sectionID)
 	key := cacheKey(input.sectionID, input.target.Path, input.rel)
@@ -177,7 +192,7 @@ func cachedFileResult(sc Context, input fileScanInput, compute func() fileScanRe
 	entry, ok := sc.Cache.entries[key]
 	sc.Cache.mu.Unlock()
 	if ok && entry.FileHash == fileHash && entry.ConfigHash == configHash && entry.DepsHash == input.depsHash {
-		return fileScanResult{findings: cloneFindings(entry.Findings), diagnostics: cloneDiagnostics(entry.Diagnostics)}
+		return fileScanResult{findings: cloneFindings(entry.Findings), diagnostics: cloneDiagnostics(entry.Diagnostics), value: cloneBytes(entry.Value)}, true
 	}
 
 	result := compute()
@@ -189,8 +204,9 @@ func cachedFileResult(sc Context, input fileScanInput, compute func() fileScanRe
 		DepsHash:    input.depsHash,
 		Findings:    cloneFindings(result.findings),
 		Diagnostics: cloneDiagnostics(result.diagnostics),
+		Value:       cloneBytes(result.value),
 	}
 	sc.Cache.dirty = true
 	sc.Cache.mu.Unlock()
-	return result
+	return result, false
 }

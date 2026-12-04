@@ -10,7 +10,8 @@ package support
 //
 // Every id a pass passes to ScanTargetFiles, ScanTargetFilesWithDependencies,
 // ScanTargetFilesWithDiagnostics, ScanTargetFilesSequential, the Scan*Files
-// language helpers, or TypeScriptTargetScan.SectionID must be one of these
+// language helpers, TypeScriptTargetScan.SectionID, or CachedFileScan.SectionID
+// must be one of these
 // constants, and each constant must be used by exactly one pass. The test
 // TestCacheSectionIDsAreUniquePerPass (tests/support) enforces both rules.
 //
@@ -31,6 +32,12 @@ const (
 	CacheSectionQualityTypeScriptFileLength     = "quality-typescript-file-length"
 	CacheSectionQualityTypeScriptAI             = "quality-typescript-ai"
 	CacheSectionQualityTypeScriptLocalPrecision = "quality-typescript-local-precision"
+	CacheSectionQualityGoUnresolved             = "quality-go-unresolved"
+	CacheSectionQualityTypeScriptUnresolved     = "quality-typescript-unresolved"
+	CacheSectionQualityCPPUnresolved            = "quality-cpp-unresolved"
+	CacheSectionQualityTypeScriptAITarget       = "quality-typescript-ai-target"
+	CacheSectionQualityPythonAITarget           = "quality-python-ai-target"
+	CacheSectionQualityGoAITarget               = "quality-go-ai-target"
 	CacheSectionQualityEnvironmentBranching     = "quality-environment-branching"
 	CacheSectionObservability                   = "observability"
 
@@ -53,6 +60,8 @@ const (
 	CacheSectionDesignCPPStructural        = "design-cpp-structural"
 	CacheSectionDesignTypeScriptStructural = "design-typescript-structural"
 	CacheSectionDesignLocalAbstraction     = "design-local-abstraction"
+	CacheSectionDesignTypeScriptImports    = "design-typescript-imports"
+	CacheSectionDesignGoMethods            = "design-go-methods"
 
 	CacheSectionSecuritySecrets    = "security-secrets"
 	CacheSectionSecurityA09        = "security-a09"

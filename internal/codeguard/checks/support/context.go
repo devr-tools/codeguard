@@ -112,7 +112,11 @@ type Context struct {
 	// hook stores them in the cache entry instead. Reach it through the
 	// package-level helper so contexts without a cache keep working.
 	ScanTargetFilesWithDiagnostics func(target core.TargetConfig, sectionID string, include func(string) bool, evaluator func(string, []byte) ([]core.Finding, []core.Diagnostic)) ([]core.Finding, []core.Diagnostic)
-	ParseGoFile                    func(path string, data []byte) (*token.FileSet, *ast.File, error)
+	// ScanCachedFiles runs a CachedFileScan through the per-file findings
+	// cache. Call it via the package-level ScanCachedFiles helper, which
+	// evaluates every file when this hook is nil.
+	ScanCachedFiles func(target core.TargetConfig, scan CachedFileScan) []CachedFileResult
+	ParseGoFile     func(path string, data []byte) (*token.FileSet, *ast.File, error)
 	// ParseCLikeFile returns the structured C-like parse of one file through
 	// the per-scan corpus cache. The result is shared across sections and
 	// goroutines, so callers must treat it as read-only. Call it via
@@ -121,7 +125,13 @@ type Context struct {
 	// ParseScriptFile parses one supported non-Go file through the tree-sitter
 	// substrate. It is nil unless parsers.treesitter is "auto"; checks treat
 	// nil (and any error) as "use the native fallback path".
-	ParseScriptFile                func(path string, data []byte, lang ScriptLanguage) (*SyntaxTree, error)
+	ParseScriptFile func(path string, data []byte, lang ScriptLanguage) (*SyntaxTree, error)
+	// TypeScriptSemantic is the per-scan TypeScript semantic-runner session:
+	// it runs the Node analyzer at most once per target per scan and, when the
+	// scan cache is enabled, skips it entirely while every input the runner
+	// read is unchanged. Nil in unit-test contexts, where each call runs the
+	// analyzer.
+	TypeScriptSemantic             *TypeScriptSemanticSession
 	NewFinding                     func(FindingInput) core.Finding
 	FinalizeSection                func(id string, name string, findings []core.Finding) core.SectionResult
 	FinalizeSectionWithDiagnostics func(id string, name string, findings []core.Finding, diagnostics []core.Diagnostic) core.SectionResult

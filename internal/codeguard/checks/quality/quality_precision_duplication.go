@@ -15,6 +15,10 @@ var (
 	enumOrTypeLiteralLinePattern  = regexp.MustCompile(`^\s*["'][A-Za-z0-9_-]+["']\s*,?\s*$`)
 )
 
+// domainKnowledgeLiteralGateBytes are the bytes at least one of which every
+// domainKnowledgeLiteralPattern match contains.
+const domainKnowledgeLiteralGateBytes = `"'0123456789`
+
 func parsedDuplicatedKnowledgeFindings(env support.Context, file string, parsed *support.ParsedFile) []core.Finding {
 	return sourceDuplicatedKnowledgeFindings(env, file, parsed.Source)
 }
@@ -84,6 +88,11 @@ func duplicatedKnowledgeLineIsEnumOrTypeLiteral(line string) bool {
 }
 
 func domainKnowledgeLiterals(line string) []string {
+	// Every branch of the pattern needs a quote or an ASCII digit (\d is ASCII
+	// in RE2), so a line with neither has no literal to report.
+	if !strings.ContainsAny(line, domainKnowledgeLiteralGateBytes) {
+		return nil
+	}
 	if duplicatedKnowledgeLineIsDisplayOnly(line) || duplicatedKnowledgeLineIsStructural(line) {
 		return nil
 	}

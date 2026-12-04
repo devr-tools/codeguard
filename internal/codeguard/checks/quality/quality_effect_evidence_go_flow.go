@@ -14,21 +14,36 @@ type goFlowState struct {
 	fields    map[string]*goSymbol
 }
 
+// snapshot captures the current flow state. Only the table's mutable symbols
+// are recorded: package globals are never rebound, so restoring them would
+// be a no-op.
 func (flow *goFlowState) snapshot() goBranchState {
 	return goBranchState{
 		escapes: cloneGoEscapeState(flow.escapedAt),
 		fields:  cloneGoFieldBindings(flow.fields),
-		symbols: cloneGoSymbolBindings(flow.table.symbols),
+		symbols: snapshotGoSymbolBindings(flow.table.mutable),
 	}
 }
 
+// restore rewinds the flow state to state, copying its maps so state can be
+// restored again.
 func (flow *goFlowState) restore(state goBranchState) {
 	flow.escapedAt = cloneGoEscapeState(state.escapes)
 	flow.fields = cloneGoFieldBindings(state.fields)
-	for id, binding := range state.symbols {
-		if symbol := flow.table.symbols[id]; symbol != nil {
-			restoreGoSymbolBinding(symbol, binding)
-		}
+	flow.restoreBindings(state)
+}
+
+// adopt rewinds the flow state to state and takes ownership of its maps. The
+// caller must not use state again.
+func (flow *goFlowState) adopt(state goBranchState) {
+	flow.escapedAt = state.escapes
+	flow.fields = state.fields
+	flow.restoreBindings(state)
+}
+
+func (flow *goFlowState) restoreBindings(state goBranchState) {
+	for position, binding := range state.symbols {
+		restoreGoSymbolBinding(flow.table.mutable[position], binding)
 	}
 }
 
@@ -39,36 +54,38 @@ func (flow *goFlowState) merge(before goBranchState, states ...goBranchState) go
 	merged := goBranchState{
 		escapes: cloneGoEscapeState(states[0].escapes),
 		fields:  cloneGoFieldBindings(states[0].fields),
-		symbols: cloneGoSymbolBindingStates(before.symbols),
+		symbols: append([]goSymbolBindingState(nil), before.symbols...),
 	}
 	for _, state := range states[1:] {
 		merged.escapes = intersectGoEscapeStates(merged.escapes, state.escapes)
 		merged.fields = flow.table.intersectFieldBindings(merged.fields, state.fields)
 	}
-	for id := range before.symbols {
-		candidate, exists := states[0].symbols[id]
-		if !exists {
+	for position := range before.symbols {
+		if position >= len(states[0].symbols) {
 			continue
 		}
+		candidate := states[0].symbols[position]
 		equivalent := true
 		for _, state := range states[1:] {
-			other, ok := state.symbols[id]
-			if !ok || !goSymbolBindingStatesEqual(candidate, other) {
+			if position >= len(state.symbols) || !goSymbolBindingStatesEqual(candidate, state.symbols[position]) {
 				equivalent = false
 				break
 			}
 		}
 		if equivalent {
-			merged.symbols[id] = candidate
+			merged.symbols[position] = candidate
 		}
 	}
 	return merged
 }
 
+// goBranchState is a snapshot of goFlowState. symbols[i] is the binding of
+// the table's i-th mutable symbol; the mutable list only grows, so a later
+// snapshot's symbols extend an earlier one's.
 type goBranchState struct {
 	escapes map[int]int
 	fields  map[string]*goSymbol
-	symbols map[int]goSymbolBindingState
+	symbols []goSymbolBindingState
 }
 
 type goSymbolBindingState struct {
@@ -94,20 +111,12 @@ func restoreGoSymbolBinding(symbol *goSymbol, state goSymbolBindingState) {
 	symbol.ContentOf = state.contentOf
 }
 
-func cloneGoSymbolBindings(symbols map[int]*goSymbol) map[int]goSymbolBindingState {
-	bindings := make(map[int]goSymbolBindingState, len(symbols))
-	for id, symbol := range symbols {
-		bindings[id] = snapshotGoSymbolBinding(symbol)
+func snapshotGoSymbolBindings(symbols []*goSymbol) []goSymbolBindingState {
+	bindings := make([]goSymbolBindingState, len(symbols))
+	for position, symbol := range symbols {
+		bindings[position] = snapshotGoSymbolBinding(symbol)
 	}
 	return bindings
-}
-
-func cloneGoSymbolBindingStates(states map[int]goSymbolBindingState) map[int]goSymbolBindingState {
-	clone := make(map[int]goSymbolBindingState, len(states))
-	for id, state := range states {
-		clone[id] = state
-	}
-	return clone
 }
 
 func goSymbolBindingStatesEqual(first goSymbolBindingState, second goSymbolBindingState) bool {

@@ -103,7 +103,7 @@ func goFunctionMutationEvidence(fn precisionFunction) mutationAnalysis {
 		return mutationAnalysis{}
 	}
 	shapes := goTypeShapes{pkg: fn.GoPackage}
-	table := &goSymbolTable{symbols: make(map[int]*goSymbol)}
+	table := &goSymbolTable{}
 	flow := &goFlowState{table: table, escapedAt: make(map[int]int), fields: make(map[string]*goSymbol)}
 	resolver := &goMutationResolver{
 		fn:       fn,
@@ -117,23 +117,22 @@ func goFunctionMutationEvidence(fn precisionFunction) mutationAnalysis {
 		closures: make(map[int]goClosureDefinition),
 		active:   make(map[int]bool),
 	}
-	packageScope := resolver.table.newScope(nil)
-	resolver.declarePackageSymbols(packageScope)
+	packageScope := resolver.declarePackageSymbols()
 	functionScope := resolver.table.newScope(packageScope)
 	resolver.declareFunctionFields(functionScope, fn.GoDecl)
 	resolver.walkStatements(functionScope, fn.GoDecl.Body.List)
 	return resolver.evidence.analysis
 }
 
-func (resolver *goMutationResolver) declarePackageSymbols(scope *goScope) {
+// declarePackageSymbols returns the scope holding the package-level names
+// visible to the function: the package's shared global layer with this
+// file's imports layered over it (an import shadows a same-named global).
+func (resolver *goMutationResolver) declarePackageSymbols() *goScope {
 	if resolver.pkg != nil {
-		for name, variable := range resolver.pkg.variables {
-			shape := resolver.shapes.typeShape(variable.typ, nil)
-			if variable.typ == nil {
-				shape = resolver.exprs.expressionShape(scope, variable.init)
-			}
-			resolver.table.declare(scope, name, goSymbolGlobal, shape, originShared, targetGlobal, variable.line)
-		}
+		layer := resolver.pkg.globalLayer()
+		resolver.table.base = layer.symbols
+		resolver.table.nextScope = layer.scope.id
+		scope := resolver.table.newScope(layer.scope)
 		for name := range resolver.pkg.importsByFile[filepath.Clean(resolver.fn.GoFile)] {
 			resolver.table.declare(scope, name, goSymbolImport, goReferenceShape{Kind: goShapePackage, Name: name}, "", "", 0)
 		}
@@ -144,11 +143,50 @@ func (resolver *goMutationResolver) declarePackageSymbols(scope *goScope) {
 				}
 			}
 		}
-		return
+		return scope
 	}
+	scope := resolver.table.newScope(nil)
 	for name := range resolver.fn.ProvenGlobals {
 		resolver.table.declare(scope, name, goSymbolGlobal, goReferenceShape{Kind: goShapeUnknown}, originShared, targetGlobal, resolver.fn.StartLine)
 	}
+	return scope
+}
+
+// goGlobalLayer is a package's variables and constants declared as global
+// symbols (IDs 1..len(symbols)) in a frozen scope. Globals are never rebound
+// during a walk, so one layer is built per package and shared, read-only, by
+// every function's resolver, including concurrent ones.
+type goGlobalLayer struct {
+	scope   *goScope
+	symbols []*goSymbol
+}
+
+// globalLayer returns the package's shared global layer, building it on
+// first use.
+func (pkg *goPackageInfo) globalLayer() *goGlobalLayer {
+	pkg.globalsMu.Lock()
+	defer pkg.globalsMu.Unlock()
+	if pkg.globals == nil {
+		pkg.globals = buildGoGlobalLayer(pkg)
+	}
+	return pkg.globals
+}
+
+func buildGoGlobalLayer(pkg *goPackageInfo) *goGlobalLayer {
+	shapes := goTypeShapes{pkg: pkg}
+	table := &goSymbolTable{}
+	flow := &goFlowState{table: table, escapedAt: make(map[int]int), fields: make(map[string]*goSymbol)}
+	exprs := goExpressionResolver{shapes: shapes, flow: flow}
+	scope := table.newScope(nil)
+	for name, variable := range pkg.variables {
+		shape := shapes.typeShape(variable.typ, nil)
+		if variable.typ == nil {
+			shape = exprs.expressionShape(scope, variable.init)
+		}
+		table.declare(scope, name, goSymbolGlobal, shape, originShared, targetGlobal, variable.line)
+	}
+	scope.frozen = true
+	return &goGlobalLayer{scope: scope, symbols: table.symbols}
 }
 
 func (resolver *goMutationResolver) declareFunctionFields(scope *goScope, declaration *ast.FuncDecl) {

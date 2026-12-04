@@ -255,7 +255,7 @@ func localEscapeLines(fn precisionFunction, origins map[string]string) map[strin
 func localsStoredInSharedState(fn precisionFunction, origins map[string]string) map[string]bool {
 	escapedNames := map[string]bool{}
 	for name, origin := range origins {
-		if origin != originLocal {
+		if origin != originLocal || !mayAssignName(fn.Body, name) {
 			continue
 		}
 		storePattern := cachedPattern(`\b([A-Za-z_$][\w$]*)(?:\.[A-Za-z_$][\w$]*)?\s*=\s*` + regexp.QuoteMeta(name) + `\b`)
@@ -275,6 +275,9 @@ func resolvedMutationBindings(fn precisionFunction) (map[string]string, map[stri
 		applyAssignmentBinding(fn, assignment, origins, targets)
 	}
 	for _, pattern := range []*regexp.Regexp{goAliasPattern, cppAliasPattern} {
+		if !aliasPatternMayMatch(pattern, fn.Body) {
+			continue
+		}
 		for _, match := range pattern.FindAllStringSubmatch(fn.Body, -1) {
 			if origin := origins[match[2]]; origin != "" {
 				origins[match[1]], targets[match[1]] = origin, targets[match[2]]
@@ -355,9 +358,13 @@ func assignmentDeclaresLocal(fn precisionFunction, assignment support.ParsedAssi
 	if name == "" {
 		return false
 	}
-	return cachedPattern(`\b`+name+`\s*:=`).MatchString(statement) ||
-		cachedPattern(`(?i)\b(?:const|let|var|auto)\s+`+name+`\b`).MatchString(statement) ||
-		cachedPattern(`\b[A-Za-z_$][\w$:<>, ]*\s*&\s*`+name+`\b`).MatchString(statement)
+	// PERF: each pattern interpolates the name, so it is compiled (or fetched)
+	// per identifier. Gate each on a literal it requires first, as
+	// assignmentLooksLocalAccumulator does: ":=", one of the (?i) declaration
+	// keywords (containsAnyFold admits any non-ASCII statement), and "&".
+	return strings.Contains(statement, ":=") && cachedPattern(`\b`+name+`\s*:=`).MatchString(statement) ||
+		containsAnyFold(statement, localDeclarationKeywordLiterals) && cachedPattern(`(?i)\b(?:const|let|var|auto)\s+`+name+`\b`).MatchString(statement) ||
+		strings.IndexByte(statement, '&') >= 0 && cachedPattern(`\b[A-Za-z_$][\w$:<>, ]*\s*&\s*`+name+`\b`).MatchString(statement)
 }
 
 func assignmentCanReceiveAlias(fn precisionFunction, assignment support.ParsedAssignment) bool {

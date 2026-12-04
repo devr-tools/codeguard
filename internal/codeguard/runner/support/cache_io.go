@@ -31,6 +31,9 @@ func LoadScanCache(path string) *ScanCache {
 	if file.NLRuleVerdict != nil {
 		cache.nlRuleVerdict = file.NLRuleVerdict
 	}
+	if file.TypeScriptSemantic != nil {
+		cache.typeScriptSemantic.entries = file.TypeScriptSemantic
+	}
 	return cache
 }
 
@@ -43,11 +46,13 @@ func (cache *ScanCache) Save() error {
 	if !cache.dirty || strings.TrimSpace(cache.path) == "" {
 		return nil
 	}
+	cache.typeScriptSemantic.pruneUntouched()
 	payload := cacheFile{
-		Version:       scanCacheVersion,
-		Entries:       cache.entries,
-		TriageVerdict: cache.triageVerdict,
-		NLRuleVerdict: cache.nlRuleVerdict,
+		Version:            scanCacheVersion,
+		Entries:            cache.entries,
+		TriageVerdict:      cache.triageVerdict,
+		NLRuleVerdict:      cache.nlRuleVerdict,
+		TypeScriptSemantic: cache.typeScriptSemantic.entries,
 	}
 	if err := cachefile.Write(cache.path, payload); err != nil {
 		return err

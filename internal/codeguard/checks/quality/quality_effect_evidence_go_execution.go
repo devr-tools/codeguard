@@ -103,14 +103,13 @@ func (resolver *goMutationResolver) walkIf(scope *goScope, statement *ast.IfStmt
 	}
 	resolver.walkExpressionCalls(control, statement.Cond)
 	beforeBranches := resolver.flow.snapshot()
-	resolver.flow.restore(beforeBranches)
 	resolver.walkStatements(resolver.table.newScope(control), statement.Body.List)
 	thenState := resolver.flow.snapshot()
 	resolver.flow.restore(beforeBranches)
 	if statement.Else != nil {
 		resolver.walkStatement(control, statement.Else)
 	}
-	resolver.flow.restore(resolver.flow.merge(beforeBranches, thenState, resolver.flow.snapshot()))
+	resolver.flow.adopt(resolver.flow.merge(beforeBranches, thenState, resolver.flow.snapshot()))
 }
 
 // walkFor walks one iteration of a loop and then discards its binding
@@ -126,7 +125,7 @@ func (resolver *goMutationResolver) walkFor(scope *goScope, statement *ast.ForSt
 	if statement.Post != nil {
 		resolver.walkStatement(control, statement.Post)
 	}
-	resolver.flow.restore(beforeLoop)
+	resolver.flow.adopt(beforeLoop)
 }
 
 // walkRange walks one iteration of a range loop. Reassigned (non-:=)
@@ -141,7 +140,7 @@ func (resolver *goMutationResolver) walkRange(scope *goScope, statement *ast.Ran
 	for symbol, binding := range rangeBindings {
 		restoreGoSymbolBinding(symbol, binding)
 	}
-	resolver.flow.restore(beforeLoop)
+	resolver.flow.adopt(beforeLoop)
 }
 
 // reassignedRangeBindings snapshots the existing symbols a non-defining range
@@ -153,7 +152,9 @@ func reassignedRangeBindings(control *goScope, statement *ast.RangeStmt) map[*go
 	}
 	for _, expression := range []ast.Expr{statement.Key, statement.Value} {
 		if identifier, ok := expression.(*ast.Ident); ok {
-			if symbol := control.lookup(identifier.Name); symbol != nil {
+			// Globals are skipped: bindRange never rebinds them, and they
+			// may be shared with concurrent walks.
+			if symbol := control.lookup(identifier.Name); symbol != nil && symbol.Kind != goSymbolGlobal {
 				rangeBindings[symbol] = snapshotGoSymbolBinding(symbol)
 			}
 		}

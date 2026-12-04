@@ -13,6 +13,7 @@ import (
 	"github.com/devr-tools/codeguard/internal/codeguard/ai/nlrule"
 	"github.com/devr-tools/codeguard/internal/codeguard/config"
 	"github.com/devr-tools/codeguard/internal/codeguard/core"
+	"github.com/devr-tools/codeguard/internal/codeguard/scantiming"
 )
 
 type Context struct {
@@ -43,6 +44,10 @@ type Context struct {
 	// findings for unrelated sections. The "" key holds the all-checks fallback.
 	SectionConfigHash map[string]string
 	DiffCommand       map[string]diffCommandEnv
+	// Timings is the scan's opt-in timing recorder (from the scan ctx, see
+	// scantiming.WithRecorder); nil when timings are off, and every
+	// Recorder method is a no-op on nil.
+	Timings *scantiming.Recorder
 	// section tags the check section this copy of the Context runs for (see
 	// ForSection). The corpus records it as a consumer of each target listing
 	// the section asks for, so a failed walk is reported by exactly the
@@ -86,10 +91,12 @@ func NewContext(ctx context.Context, cfg core.Config, opts core.ScanOptions) (Co
 		ConfigHash:        ConfigFingerprint(cfg, runtime.Fingerprint()),
 		SectionConfigHash: SectionConfigHashes(cfg, ruleCatalog, runtime.Fingerprint()),
 		DiffCommand:       map[string]diffCommandEnv{},
+		Timings:           scantiming.FromContext(ctx),
 		corpus:            newFileCorpus(),
 		git:               newScanGitMemo(),
 		cleanup:           func() {},
 	}
+	sc.corpus.timings = sc.Timings
 	if opts.EnableWaiverAudit {
 		sc.WaiverAudit = NewWaiverAuditCollector(cfg.Waivers)
 	}

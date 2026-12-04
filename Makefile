@@ -100,6 +100,11 @@ test:
 # default `codeguard init` check set. Prefer BENCH_CONFIGS — the check set moves
 # full-scan cost by more than 2x.
 #
+# The CPU profile covers this Go process only. Subprocess time — the node
+# TypeScript semantic runner (often the largest single cost on TS repos),
+# govulncheck, go/cargo toolchain builds — is in the ns/op wall time but never
+# in cpu.out. Use `codeguard scan -timings` to see it.
+#
 #   make bench-cpu BENCH_CONFIGS=/tmp/cfg/szr/codeguard.yaml
 #   make bench-cpu BENCH_REPOS=/tmp/snap/szr,/tmp/snap/sentinel
 #   make bench-cpu BENCH_REPOS=/tmp/snap/szr BENCH='.*/cold'

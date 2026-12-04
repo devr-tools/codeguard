@@ -45,15 +45,15 @@ func errorContractFindings(env support.Context, file string, fn precisionFunctio
 		findings = append(findings, precisionWarnFinding(env, errorLoggedAndReturnedRuleID, file, line,
 			"error is logged and returned from the same boundary, risking duplicate logs", core.ConfidenceHigh))
 	}
-	if line, ok := genericErrorMessageLine(fn.Statements); ok {
+	if line, ok := genericErrorMessageLine(fn.Statements, loweredBody); ok {
 		findings = append(findings, precisionWarnFinding(env, errorGenericMessageRuleID, file, line,
 			"error message is generic and lacks operation, resource, or decision context", core.ConfidenceMedium))
 	}
-	if line, ok := inconsistentWrappingLine(fn); ok {
+	if line, ok := inconsistentWrappingLine(fn, body, loweredBody); ok {
 		findings = append(findings, precisionWarnFinding(env, errorInconsistentWrappingRuleID, file, line,
 			"function mixes wrapped errors with bare error returns, making the error contract inconsistent", core.ConfidenceMedium))
 	}
-	if line, ok := cleanupIgnoredLine(fn.Statements); ok {
+	if line, ok := cleanupIgnoredLine(fn.Statements, loweredBody); ok {
 		findings = append(findings, precisionWarnFinding(env, errorCleanupErrorIgnoredRuleID, file, line,
 			"cleanup error is discarded; close, rollback, or delete failures should be handled or joined", core.ConfidenceHigh))
 	}
@@ -69,11 +69,11 @@ func errorContractFindings(env support.Context, file string, fn precisionFunctio
 		findings = append(findings, precisionWarnFinding(env, errorRetryableNotDistinguishedRuleID, file, line,
 			"retry path does not distinguish transient from permanent failures", core.ConfidenceMedium))
 	}
-	if line, ok := wrongAbstractionLevelLine(fn, body); ok {
+	if line, ok := wrongAbstractionLevelLine(fn, body, loweredBody); ok {
 		findings = append(findings, precisionWarnFinding(env, errorWrongAbstractionLevelRuleID, file, line,
 			"error contract exposes lower-level infrastructure details at a higher abstraction boundary", core.ConfidenceMedium))
 	}
-	if line, ok := userMessageLeakLine(fn, body); ok {
+	if line, ok := userMessageLeakLine(fn, body, loweredBody); ok {
 		findings = append(findings, precisionWarnFinding(env, errorUserMessageLeaksInternalsRuleID, file, line,
 			"user-facing error message leaks database, transport, or stack internals", core.ConfidenceHigh))
 	}
@@ -137,9 +137,19 @@ func nearbyReturnedError(statements []support.ParsedStatement, idx int) bool {
 	return false
 }
 
-func genericErrorMessageLine(statements []support.ParsedStatement) (int, bool) {
+// genericErrorMessageLine takes loweredBody, the lowered statements joined by
+// newlines: a body the literal gate rejects holds no statement the pattern can
+// match. Per statement, the pattern's "(" and quote are checked bytewise
+// first, which no case fold can change.
+func genericErrorMessageLine(statements []support.ParsedStatement, loweredBody string) (int, bool) {
+	if !genericErrorConstructorGate(loweredBody) {
+		return 0, false
+	}
 	for _, statement := range statements {
 		raw := firstNonEmptyString(statement.Raw, statement.Text)
+		if strings.IndexByte(raw, '(') < 0 || !strings.ContainsAny(raw, `"'`) {
+			continue
+		}
 		match := genericErrorConstructorPattern.FindStringSubmatch(raw)
 		if match == nil {
 			continue
@@ -169,8 +179,10 @@ func genericErrorMessage(message string) bool {
 		containsAny(normalized, []string{"failed", "invalid", "error", "failure"})
 }
 
-func inconsistentWrappingLine(fn precisionFunction) (int, bool) {
-	if !wrappedErrorPattern.MatchString(functionRawBody(fn)) {
+// inconsistentWrappingLine takes body = functionRawBody(fn) and its lowered
+// form, which errorContractFindings already holds.
+func inconsistentWrappingLine(fn precisionFunction, body string, loweredBody string) (int, bool) {
+	if !wrappedErrorGate(loweredBody) || !wrappedErrorPattern.MatchString(body) {
 		return 0, false
 	}
 	for _, statement := range fn.Statements {
@@ -192,7 +204,12 @@ func bareErrorReturn(line string) bool {
 		lowered == "raise" || lowered == "raise e" || lowered == "throw e"
 }
 
-func cleanupIgnoredLine(statements []support.ParsedStatement) (int, bool) {
+// cleanupIgnoredLine skips the per-statement regex when loweredBody (the
+// lowered statements joined by newlines) holds none of its literals.
+func cleanupIgnoredLine(statements []support.ParsedStatement, loweredBody string) (int, bool) {
+	if !cleanupIgnoredGate(loweredBody) {
+		return 0, false
+	}
 	for _, statement := range statements {
 		if cleanupIgnoredPattern.MatchString(firstNonEmptyString(statement.Raw, statement.Text)) {
 			return statement.Line, true
@@ -354,21 +371,24 @@ func isUIRetryControl(fn precisionFunction, loweredBody string) bool {
 	return containsAny(loweredBody, []string{"<button", "try again", "retry</", "reset()"})
 }
 
-func wrongAbstractionLevelLine(fn precisionFunction, body string) (int, bool) {
-	if !internalErrorLeakPattern.MatchString(body) {
+// wrongAbstractionLevelLine and userMessageLeakLine test the function name
+// and the literal gate before the leak regex; every condition must hold for a
+// finding, so the order does not change the result.
+func wrongAbstractionLevelLine(fn precisionFunction, body string, loweredBody string) (int, bool) {
+	if !boundaryFunctionName(fn.Name) && !domainFunctionName(fn.Name) {
 		return 0, false
 	}
-	if boundaryFunctionName(fn.Name) || domainFunctionName(fn.Name) {
-		return firstErrorStringLine(fn), true
+	if !internalErrorLeakGate(loweredBody) || !internalErrorLeakPattern.MatchString(body) {
+		return 0, false
 	}
-	return 0, false
+	return firstErrorStringLine(fn), true
 }
 
-func userMessageLeakLine(fn precisionFunction, body string) (int, bool) {
-	if !internalErrorLeakPattern.MatchString(body) {
+func userMessageLeakLine(fn precisionFunction, body string, loweredBody string) (int, bool) {
+	if !boundaryFunctionName(fn.Name) && !containsAny(loweredBody, []string{"http.error", "response", "json", "status", "usermessage", "user_message"}) {
 		return 0, false
 	}
-	if !boundaryFunctionName(fn.Name) && !containsAny(strings.ToLower(body), []string{"http.error", "response", "json", "status", "usermessage", "user_message"}) {
+	if !internalErrorLeakGate(loweredBody) || !internalErrorLeakPattern.MatchString(body) {
 		return 0, false
 	}
 	return firstErrorStringLine(fn), true
@@ -403,7 +423,7 @@ func exceptionControlFlowLine(fn precisionFunction) (int, bool) {
 	for idx, statement := range fn.Statements {
 		raw := firstNonEmptyString(statement.Raw, statement.Text)
 		lowered := strings.ToLower(raw)
-		if !throwRaisePattern.MatchString(raw) || validationExceptionThrow(lowered) {
+		if !throwRaiseGate(lowered) || !throwRaisePattern.MatchString(raw) || validationExceptionThrow(lowered) {
 			continue
 		}
 		if strings.Contains(lowered, "panic(") {

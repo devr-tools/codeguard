@@ -106,11 +106,12 @@ func TestTypeScriptTargetSourceFilesUsesFilteredCorpus(t *testing.T) {
 
 func TestTypeScriptSemanticFlightDeduplicatesConcurrentRequests(t *testing.T) {
 	cacheKey := "semantic-flight-test"
-	first, leader := typeScriptSemanticFlightFor(cacheKey)
+	session := NewTypeScriptSemanticSession(nil)
+	first, leader := session.flightFor(cacheKey)
 	if !leader {
 		t.Fatal("first request was not selected as the semantic-run leader")
 	}
-	second, leader := typeScriptSemanticFlightFor(cacheKey)
+	second, leader := session.flightFor(cacheKey)
 	if leader {
 		t.Fatal("second request started a duplicate semantic run")
 	}
@@ -119,7 +120,7 @@ func TestTypeScriptSemanticFlightDeduplicatesConcurrentRequests(t *testing.T) {
 	}
 
 	first.results = TypeScriptSemanticResults{Debug: []string{"complete"}}
-	typeScriptSemanticFinishFlight(cacheKey, first)
+	session.finishFlight(cacheKey, first)
 	<-second.done
 	if !reflect.DeepEqual(second.results.Debug, []string{"complete"}) {
 		t.Fatalf("shared semantic result = %q, want completion result", second.results.Debug)

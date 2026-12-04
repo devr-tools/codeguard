@@ -4,25 +4,32 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/devr-tools/codeguard/internal/codeguard/checks/support"
 	"github.com/devr-tools/codeguard/internal/codeguard/core"
 )
 
 var (
-	typeScriptExecPattern = regexp.MustCompile(`\b(?:child_process\.)?(?:exec|execSync)\s*\(`)
-	typeScriptEvalPattern = regexp.MustCompile(`\beval\s*\(|\bnew\s+Function\s*\(`)
-	// Gated: these two run per line (via appendLanguageLineFindings). The other
-	// TypeScript patterns in this file are applied once per file through
-	// support.FindScriptCalls / ScriptRegexFindings, so a per-line gate does
-	// not apply to them.
+	// The static whole-file patterns are gated on their call names; see
+	// regexTypeScriptSecurityFindings.
+	typeScriptExecPattern = typeScriptWholeFilePattern("typescript.exec",
+		`\b(?:child_process\.)?(?:exec|execSync)\s*\(`, exactGate("exec"))
+	typeScriptEvalPattern = typeScriptWholeFilePattern("typescript.eval",
+		`\beval\s*\(|\bnew\s+Function\s*\(`, exactGate("eval", "Function"))
+	// Gated: these two run per line (via appendLanguageLineFindings). The
+	// remaining TypeScript patterns in this file are applied once per file
+	// through support.FindScriptCalls, so a per-line gate does not apply to
+	// them.
 	typeScriptInsecureTLSPattern = newGatedPattern("typescript.insecure-tls",
 		`\brejectUnauthorized\s*:\s*false\b`,
 		exactGate("rejectUnauthorized"))
 	typeScriptNodeTLSPattern = newGatedPattern("typescript.node-tls",
 		`NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*["']?0["']?`,
 		exactGate("NODE_TLS_REJECT_UNAUTHORIZED"))
-	typeScriptUnsafeHTMLPattern  = regexp.MustCompile(`(?:\.\s*(?:innerHTML|outerHTML)\s*=|\.\s*insertAdjacentHTML\s*\(|\bdocument\.(?:write|writeln)\s*\()`)
+	typeScriptUnsafeHTMLPattern = typeScriptWholeFilePattern("typescript.unsafe-html",
+		`(?:\.\s*(?:innerHTML|outerHTML)\s*=|\.\s*insertAdjacentHTML\s*\(|\bdocument\.(?:write|writeln)\s*\()`,
+		exactGate("HTML", "document."))
 	typeScriptStringTimerPattern = regexp.MustCompile(`\b(?:setTimeout|setInterval)\s*\(`)
 	typeScriptPostMessagePattern = regexp.MustCompile(`\b(?:window\s*\.\s*)?postMessage\s*\(`)
 )
@@ -74,6 +81,10 @@ func typeScriptAliasedShellFindings(ctx typeScriptScanContext) []core.Finding {
 	message := support.ScriptLabelForPath(ctx.file) + " shell execution primitive should be reviewed"
 
 	for _, alias := range slices.Sorted(maps.Keys(execAliases)) {
+		// The alias pattern needs the alias itself in the stripped code.
+		if !strings.Contains(ctx.code, alias) {
+			continue
+		}
 		pattern := compileDynamicPattern(`\b` + regexp.QuoteMeta(alias) + `\s*\(`)
 		findings = append(findings, regexTypeScriptSecurityFindings(ctx, support.ScriptRegexSpec{Pattern: pattern, RuleID: ruleID, Level: "warn", Message: "shell execution primitive should be reviewed"})...)
 	}
@@ -99,6 +110,10 @@ func typeScriptVMFindings(ctx typeScriptScanContext) []core.Finding {
 	vmNamespaces := collectTypeScriptNamespaceBindings(ctx.source, "vm")
 
 	for _, alias := range slices.Sorted(maps.Keys(directAliases)) {
+		// Both alias patterns need the alias itself in the stripped code.
+		if !strings.Contains(ctx.code, alias) {
+			continue
+		}
 		original := directAliases[alias]
 		pattern := compileDynamicPattern(`\b` + regexp.QuoteMeta(alias) + `\s*\(`)
 		if original == "Script" {
@@ -150,6 +165,25 @@ func typeScriptPostMessageFindings(ctx typeScriptScanContext) []core.Finding {
 	return dedupeTypeScriptFindings(findings)
 }
 
+// typeScriptWholeFileGates maps each static whole-file pattern to its gated
+// form. typeScriptWholeFilePattern registers the gate (which puts it under
+// TestSecurityGatedPatternsAreSupersets) and hands back the plain regexp, so
+// ScriptRegexSpec keeps its *regexp.Regexp.
+var typeScriptWholeFileGates = map[*regexp.Regexp]*gatedPattern{}
+
+func typeScriptWholeFilePattern(name string, expr string, gate patternGate) *regexp.Regexp {
+	pattern := newGatedPattern(name, expr, gate)
+	typeScriptWholeFileGates[pattern.re] = pattern
+	return pattern.re
+}
+
+// regexTypeScriptSecurityFindings runs spec over the comment- and
+// string-stripped file. PERF: the static patterns lead with \b, which gives
+// RE2 no literal prefix, so a file that lacks their call names skips the scan.
 func regexTypeScriptSecurityFindings(ctx typeScriptScanContext, spec support.ScriptRegexSpec) []core.Finding {
+	// Exact gates only, so the ascii flag is unused; false is the safe value.
+	if gate, ok := typeScriptWholeFileGates[spec.Pattern]; ok && !gate.gatePasses(ctx.code, false) {
+		return nil
+	}
 	return support.ScriptRegexFindings(ctx.env, ctx.file, support.ScriptScanContext{Source: ctx.source, Code: ctx.code}, spec)
 }

@@ -133,6 +133,8 @@ func runScan(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer)
 	enableAI := fs.Bool("ai", false, "enable optional AI-assisted analysis")
 	includeSuppressed := fs.Bool("include-suppressed", false, "include individual suppressed findings in JSON output")
 	heapProfile := fs.String("memprofile", "", "optional path for rolling Go heap profiles during the scan")
+	cpuProfile := fs.String("cpuprofile", "", "optional path for a Go CPU profile of the scan (subprocesses such as node and govulncheck are not included)")
+	timings := fs.Bool("timings", false, "record wall time per section, scan pass and subprocess; prints a summary to stderr and adds a scan_timings artifact to JSON output")
 	interactive := fs.Bool("interactive", false, "prompt for scan inputs in the terminal")
 	outputFlags := registerScanOutputFlags(fs)
 	if ok, code := parseFlags(fs, args, stderr); !ok {
@@ -190,6 +192,7 @@ func runScan(args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer)
 		cfg: cfg, mode: scanMode, baseRef: strings.TrimSpace(*inputs.baseRef), targetPath: targetPath,
 		enableAI: *enableAI, includeSuppressed: *includeSuppressed, heapProfilePath: *heapProfile, quiet: *outputFlags.quiet,
 		sarifOutputPath: strings.TrimSpace(*outputFlags.sarifOutput),
+		cpuProfilePath:  strings.TrimSpace(*cpuProfile), timings: *timings,
 	}); err != nil {
 		_, _ = fmt.Fprintf(stderr, "scan failed: %v\n", err)
 		return exitError

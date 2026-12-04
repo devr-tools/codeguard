@@ -1,6 +1,9 @@
 package quality
 
 import (
+	"regexp"
+	"strings"
+
 	"github.com/devr-tools/codeguard/internal/codeguard/checks/support"
 	"github.com/devr-tools/codeguard/internal/codeguard/core"
 )
@@ -74,7 +77,78 @@ func StyleRegexExprsForTest() map[string]string {
 		"pythonDefNamePattern":     pythonDefNamePattern.String(),
 		"scriptFuncNamePattern":    scriptFuncNamePattern.String(),
 		"scriptBindingNamePattern": scriptBindingNamePattern.String(),
+
+		"pythonDefNameAtStartPattern":     pythonDefNameAtStartPattern.String(),
+		"scriptFuncNameAtStartPattern":    scriptFuncNameAtStartPattern.String(),
+		"scriptBindingNameAtStartPattern": scriptBindingNameAtStartPattern.String(),
 	}
+}
+
+// CountWordOccurrencesForTest exposes countWordOccurrences, whose ASCII path
+// replaces the `\bWORD\b` regex.
+func CountWordOccurrencesForTest(source string, word string) int {
+	return countWordOccurrences(source, word)
+}
+
+// RegexGateForTest is one registered literal gate (quality_regex_gates.go)
+// with the expression of the pattern it guards.
+type RegexGateForTest struct {
+	Name string
+	Expr string
+	// Admits applies the gate to text, the input the pattern runs on,
+	// lowering it first for a gate that takes lowered text, as its production
+	// callers do.
+	Admits func(text string) bool
+}
+
+// RegexGatesForTest returns every registered gate, so tests/ can check each
+// one is a superset of its pattern.
+func RegexGatesForTest() []RegexGateForTest {
+	out := make([]RegexGateForTest, 0, len(regexGates))
+	for _, registered := range regexGates {
+		gate := registered.gate
+		admits := gate
+		if registered.lowered {
+			admits = func(text string) bool { return gate(strings.ToLower(text)) }
+		}
+		out = append(out, RegexGateForTest{Name: registered.name, Expr: registered.re.String(), Admits: admits})
+	}
+	return out
+}
+
+// TypeBranchExprForTest is the expression countTypeBranches replaces.
+func TypeBranchExprForTest() string { return typeBranchPattern.String() }
+
+// CountTypeBranchesForTest exposes the hand-written typeBranchPattern counter.
+func CountTypeBranchesForTest(source string) int { return countTypeBranches(source) }
+
+// MayAssignNameForTest exposes the localsStoredInSharedState pre-check.
+func MayAssignNameForTest(body string, name string) bool { return mayAssignName(body, name) }
+
+// MayAccessNameForTest exposes the accessCount pre-check.
+func MayAccessNameForTest(body string, name string) bool { return mayAccessName(body, name) }
+
+// AliasGateForTest is one resolvedMutationBindings alias pattern and its gate.
+type AliasGateForTest struct {
+	Expr   string
+	Admits func(body string) bool
+}
+
+// AliasGatesForTest returns the go and cpp alias patterns with their gates.
+func AliasGatesForTest() []AliasGateForTest {
+	out := make([]AliasGateForTest, 0, 2)
+	for _, pattern := range []*regexp.Regexp{goAliasPattern, cppAliasPattern} {
+		out = append(out, AliasGateForTest{Expr: pattern.String(), Admits: func(body string) bool {
+			return aliasPatternMayMatch(pattern, body)
+		}})
+	}
+	return out
+}
+
+// DomainKnowledgeLiteralGateForTest returns the domain-literal pattern and the
+// bytes its line gate requires.
+func DomainKnowledgeLiteralGateForTest() (expr string, gateBytes string) {
+	return domainKnowledgeLiteralPattern.String(), domainKnowledgeLiteralGateBytes
 }
 
 // CloneTokenSpansForTest returns the [start, end) byte spans the clone lexer

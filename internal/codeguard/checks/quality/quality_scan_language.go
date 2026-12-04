@@ -7,45 +7,47 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/devr-tools/codeguard/internal/codeguard/checks/support"
 	"github.com/devr-tools/codeguard/internal/codeguard/core"
 )
 
 type languageQualityScan struct {
-	findings   []core.Finding
-	unresolved []unresolvedMutationEvidence
+	findings []core.Finding
+	// unresolved counts the retained unresolved mutation evidence per
+	// language; the counts are all the section reports of it.
+	unresolved unresolvedMutationCounts
 }
 
 func languageQualityAnalysis(ctx context.Context, env support.Context, target core.TargetConfig) languageQualityScan {
-	var unresolvedMu sync.Mutex
-	var unresolved []unresolvedMutationEvidence
-	addUnresolved := func(items []unresolvedMutationEvidence) {
-		if len(items) == 0 {
-			return
-		}
-		unresolvedMu.Lock()
-		unresolved = append(unresolved, items...)
-		unresolvedMu.Unlock()
-	}
+	unresolved := unresolvedMutationCounts{}
 	findings := support.DispatchByLanguage(target.Language,
 		support.LanguageDispatch{
 			Aliases: []string{"", "go"},
 			Run: func() []core.Finding {
-				var index *goPackageIndex
-				if localPrecisionEnabled(env) && env.VisitTargetFiles != nil {
-					index = buildGoPackageIndex(env, target)
+				precision := localPrecisionEnabled(env) && env.VisitTargetFiles != nil
+				// The package index is built on first use. On a warm run both
+				// passes below serve every unchanged file from the findings
+				// cache, so neither the index nor the parse it needs is paid.
+				var index *lazyGoPackageIndex
+				if precision {
+					index = newLazyGoPackageIndex(env, target)
 				}
 				modules := newGoModuleResolver(target.Path)
-				findings := support.ScanTargetFilesWithDependencies(env, target, support.CacheSectionQualityGo, isGoSourcePath, goQualityDependencies(target.Path, index), func(file string, data []byte) []core.Finding {
-					return goFindingsForFileWithIndex(env, file, data, index, &modules)
+				findings := support.ScanTargetFilesWithDependencies(env, target, support.CacheSectionQualityGo, isGoSourcePath, goQualityDependencies(target.Path, precision), func(file string, data []byte) []core.Finding {
+					return goFindingsForFileWithIndex(env, file, data, index.get(), &modules)
 				})
-				if localPrecisionEnabled(env) && env.VisitTargetFiles != nil {
-					support.VisitTargetFilesOrdered(env, target, func(file string) bool { return strings.HasSuffix(file, ".go") }, func(file string, data []byte) func() {
-						items := goUnresolvedMutationEvidenceWithIndex(env, file, data, index)
-						return func() { addUnresolved(items) }
-					})
+				if precision {
+					unresolved.addScan(support.ScanCachedFiles(env, target, support.CachedFileScan{
+						SectionID: support.CacheSectionQualityGoUnresolved,
+						Include:   isGoSourcePath,
+						// The evidence reads the package index, which folds in
+						// every .go file of the scanned file's directory.
+						Deps: support.FileScanDependencies{PackageFiles: isGoSourcePath},
+						Evaluate: func(file string, data []byte) support.CachedFileResult {
+							return support.CachedFileResult{Value: encodeUnresolvedMutationCounts(goUnresolvedMutationEvidenceWithIndex(env, file, data, index.get()))}
+						},
+					}))
 				}
 				return findings
 			},
@@ -74,10 +76,13 @@ func languageQualityAnalysis(ctx context.Context, env support.Context, target co
 				// unresolved evidence, so the order addUnresolved sees is
 				// unchanged.
 				support.RunBoth(func() {
-					support.VisitTargetFilesOrdered(env, target, isTypeScriptLikeFile, func(file string, data []byte) func() {
-						items := typeScriptUnresolvedMutationEvidence(env, file, data)
-						return func() { addUnresolved(items) }
-					})
+					unresolved.addScan(support.ScanCachedFiles(env, target, support.CachedFileScan{
+						SectionID: support.CacheSectionQualityTypeScriptUnresolved,
+						Include:   isTypeScriptLikeFile,
+						Evaluate: func(file string, data []byte) support.CachedFileResult {
+							return support.CachedFileResult{Value: encodeUnresolvedMutationCounts(typeScriptUnresolvedMutationEvidence(env, file, data))}
+						},
+					}))
 				}, targetFindings)
 				return findings
 			},
@@ -97,10 +102,13 @@ func languageQualityAnalysis(ctx context.Context, env support.Context, target co
 					return cppFindingsForFile(env, file, data)
 				})
 				if localPrecisionEnabled(env) && env.VisitTargetFiles != nil {
-					support.VisitTargetFilesOrdered(env, target, func(file string) bool { return support.IsCPPPath(file, true) }, func(file string, data []byte) func() {
-						items := cppUnresolvedMutationEvidence(env, file, data)
-						return func() { addUnresolved(items) }
-					})
+					unresolved.addScan(support.ScanCachedFiles(env, target, support.CachedFileScan{
+						SectionID: support.CacheSectionQualityCPPUnresolved,
+						Include:   func(file string) bool { return support.IsCPPPath(file, true) },
+						Evaluate: func(file string, data []byte) support.CachedFileResult {
+							return support.CachedFileResult{Value: encodeUnresolvedMutationCounts(cppUnresolvedMutationEvidence(env, file, data))}
+						},
+					}))
 				}
 				return findings
 			},
@@ -139,9 +147,9 @@ func languageQualityAnalysis(ctx context.Context, env support.Context, target co
 // listing does not carry (see goModuleResolverInputs), and, when local precision
 // built a package-wide index, every sibling .go file in the same directory
 // (package types and variables seen by the mutation resolver).
-func goQualityDependencies(root string, index *goPackageIndex) support.FileScanDependencies {
+func goQualityDependencies(root string, precision bool) support.FileScanDependencies {
 	deps := support.FileScanDependencies{SharedFiles: isGoManifestPath, ExternalFiles: goModuleResolverInputs(root)}
-	if index != nil {
+	if precision {
 		deps.PackageFiles = isGoSourcePath
 	}
 	return deps

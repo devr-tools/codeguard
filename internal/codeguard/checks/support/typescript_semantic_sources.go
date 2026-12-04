@@ -8,9 +8,11 @@ import (
 
 // AnalyzeTypeScriptTargetForContext uses the runner's already-filtered corpus
 // as the TypeScript program roots. Calling TypeScript's recursive discovery
-// directly would bypass Codeguard's target exclusions.
+// directly would bypass Codeguard's target exclusions. Results are shared
+// through env.TypeScriptSemantic (per scan, optionally backed by the scan
+// cache); a context without a session analyzes the target on every call.
 func AnalyzeTypeScriptTargetForContext(ctx context.Context, env Context, target core.TargetConfig) (TypeScriptSemanticResults, bool, error) {
-	return analyzeTypeScriptTarget(ctx, target, env.Config, TypeScriptTargetSourceFiles(env, target))
+	return analyzeTypeScriptTarget(ctx, env.TypeScriptSemantic, target, env.Config, TypeScriptTargetSourceFiles(env, target))
 }
 
 // TypeScriptTargetSourceFiles filters the shared corpus list for semantic
