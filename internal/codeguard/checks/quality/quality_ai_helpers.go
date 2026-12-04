@@ -21,7 +21,10 @@ func aiCheckEnabled(flag *bool) bool {
 
 func isNarrativeComment(text string) bool {
 	trimmed := strings.TrimSpace(text)
-	if trimmed == "" || aiRationalePattern.MatchString(trimmed) || isCommentInstructionOrHeader(trimmed) || !aiNarrativeCommentPattern.MatchString(trimmed) {
+	// Any one of these rules the comment out. The ^-anchored narrative-verb
+	// test fails within a few bytes on most comments, so it runs before the
+	// unanchored rationale scan; the order does not change the result.
+	if trimmed == "" || !aiNarrativeCommentPattern.MatchString(trimmed) || aiRationalePattern.MatchString(trimmed) || isCommentInstructionOrHeader(trimmed) {
 		return false
 	}
 	words := strings.Fields(trimmed)

@@ -470,6 +470,9 @@ func ownAccessCount(fn structuralFunction) int {
 }
 
 func accessCount(body string, name string) int {
+	if !mayAccessName(body, name) {
+		return 0
+	}
 	pattern := cachedPattern(`\b` + regexp.QuoteMeta(name) + `\s*(?:\.|->)`)
 	return len(pattern.FindAllStringIndex(body, -1))
 }
@@ -731,13 +734,13 @@ func switchOnTypeFindings(env support.Context, file string, source string, langu
 	if closedDomainDiscriminatorDispatch(masked) {
 		return nil
 	}
-	typeBranches := len(typeBranchPattern.FindAllStringIndex(masked, -1))
 	kindBranches := kindBranchCount(masked, language)
 	caseBranches := strings.Count(masked, "case ")
-	total := typeBranches + kindBranches
 	if kindBranches == 0 && caseBranches == 0 {
 		return nil
 	}
+	typeBranches := countTypeBranches(masked)
+	total := typeBranches + kindBranches
 	if total >= 2 || (total >= 1 && caseBranches >= 4) || typeBranches >= 3 {
 		return []core.Finding{precisionWarnFinding(env, smellSwitchOnTypeRuleID, file, firstTypeBranchLine(masked),
 			fmt.Sprintf("type/kind branching appears %d times with %d case-style branches; prefer polymorphism or a dispatch table", total, caseBranches),

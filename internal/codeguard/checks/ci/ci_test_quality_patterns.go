@@ -108,7 +108,7 @@ func assertionLinesForBlock(patterns testQualityPatterns, helpers *regexp.Regexp
 	for idx, line := range block.lines {
 		isHelper := helpers != nil && helpers.MatchString(line)
 		if !isHelper && !patterns.assertion.MatchString(line) {
-			if !conventionalAssertionPattern.MatchString(line) {
+			if !conventionalAssertionGate(line) || !conventionalAssertionPattern.MatchString(line) {
 				continue
 			}
 			isHelper = true
@@ -121,6 +121,33 @@ func assertionLinesForBlock(patterns testQualityPatterns, helpers *regexp.Regexp
 		})
 	}
 	return asserts
+}
+
+// conventionalAssertionPrefixes are conventionalAssertionPattern's prefix
+// alternatives, lowercase.
+var conventionalAssertionPrefixes = []string{"assert", "require", "expect", "verify", "must", "check"}
+
+// conventionalAssertionGate reports whether line could match
+// conventionalAssertionPattern, which runs on every non-assertion line of
+// every test block: a match needs a "(" and one of the prefixes. The pattern
+// is (?i), and Go folds U+017F onto s and U+212A onto k, so a line holding any
+// non-ASCII byte is always admitted.
+func conventionalAssertionGate(line string) bool {
+	if strings.IndexByte(line, '(') < 0 {
+		return false
+	}
+	for i := 0; i < len(line); i++ {
+		if line[i] >= 0x80 {
+			return true
+		}
+	}
+	lowered := strings.ToLower(line)
+	for _, prefix := range conventionalAssertionPrefixes {
+		if strings.Contains(lowered, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func conditionalLines(patterns testQualityPatterns, lines []string) []bool {

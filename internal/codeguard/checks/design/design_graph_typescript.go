@@ -18,6 +18,27 @@ var typeScriptImportSpecifierPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\bimport\(\s*['"]([^'"]+)['"]\s*\)`),
 }
 
+// typeScriptImportSpecifierGates holds, per pattern above, the case-sensitive
+// literals every match contains. PERF: each pattern opens with (?m)^ or \b,
+// which gives RE2 no literal prefix, and runs over the whole file; most files
+// have no require( or import( at all, so their scans are skipped.
+var typeScriptImportSpecifierGates = [][]string{
+	{"import"},
+	{"import"},
+	{"export"},
+	{"require("},
+	{"import("},
+}
+
+func typeScriptImportSpecifierGatePasses(source string, pattern int) bool {
+	for _, literal := range typeScriptImportSpecifierGates[pattern] {
+		if strings.Contains(source, literal) {
+			return true
+		}
+	}
+	return false
+}
+
 var typeScriptModuleExtensions = []string{".d.ts", ".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts"}
 
 type scriptImport struct {
@@ -58,7 +79,10 @@ func buildTypeScriptImportGraph(env support.Context, target core.TargetConfig) *
 func typeScriptImportSpecifiers(source string) []scriptImport {
 	imports := make([]scriptImport, 0)
 	seen := make(map[string]struct{})
-	for _, pattern := range typeScriptImportSpecifierPatterns {
+	for i, pattern := range typeScriptImportSpecifierPatterns {
+		if !typeScriptImportSpecifierGatePasses(source, i) {
+			continue
+		}
 		for _, match := range pattern.FindAllStringSubmatchIndex(source, -1) {
 			specifier := source[match[2]:match[3]]
 			line := support.LineNumberForOffset(source, match[0])

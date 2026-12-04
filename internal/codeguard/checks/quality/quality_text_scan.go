@@ -96,6 +96,48 @@ func containsWordBoundary(value string, word string) bool {
 	}
 }
 
+// countWordBoundaryMatches returns len(regexp.MustCompile(`\b` +
+// regexp.QuoteMeta(word) + `\b`).FindAllStringIndex(source, -1)). It handles
+// only a non-empty ASCII word and reports ok=false otherwise, so the caller
+// falls back to the regex.
+//
+// \b at an offset holds when exactly one side is a word byte, so the test at
+// each end of the word depends on whether the word's own end byte is a word
+// byte ("$x" needs a word byte before it, "x" needs a non-word one). A
+// non-ASCII byte in source is never a word byte, as RE2's ASCII \b treats every
+// non-ASCII rune. Matches of a fixed literal are found leftmost first and
+// counted without overlap, resuming at each match's end, as FindAll does.
+func countWordBoundaryMatches(source string, word string) (int, bool) {
+	if word == "" {
+		return 0, false
+	}
+	for i := 0; i < len(word); i++ {
+		if word[i] >= 0x80 {
+			return 0, false
+		}
+	}
+	firstWord := isRegexpWordByte(word[0])
+	lastWord := isRegexpWordByte(word[len(word)-1])
+	count := 0
+	for offset := 0; offset <= len(source)-len(word); {
+		idx := strings.Index(source[offset:], word)
+		if idx < 0 {
+			break
+		}
+		start := offset + idx
+		end := start + len(word)
+		beforeWord := start > 0 && isRegexpWordByte(source[start-1])
+		afterWord := end < len(source) && isRegexpWordByte(source[end])
+		if beforeWord != firstWord && afterWord != lastWord {
+			count++
+			offset = end
+			continue
+		}
+		offset = start + 1
+	}
+	return count, true
+}
+
 func isRegexpWordByte(c byte) bool {
 	return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c == '_'
 }

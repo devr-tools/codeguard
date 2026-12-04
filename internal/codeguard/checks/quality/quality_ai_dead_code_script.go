@@ -96,8 +96,25 @@ func scriptUnusedFunctionFindings(env support.Context, file string, source strin
 func scriptLocalDeclarationIsReferenced(source string, name string) bool {
 	// JSX identifiers are references, not opaque markup. Check them directly
 	// before falling back to ordinary expression references.
+	// The word count is the cheaper test and settles most names, so it runs
+	// before the JSX pattern is fetched; either one proves a reference.
+	if countWordOccurrences(source, name) > 1 {
+		return true
+	}
 	jsxReference := cachedPattern(`<\s*` + regexp.QuoteMeta(name) + `(?:\s|/|>)`)
-	return jsxReference.MatchString(source) || countWordOccurrences(source, name) > 1
+	return jsxReference.MatchString(source)
+}
+
+// countWordOccurrences returns len(FindAllStringIndex) of `\bWORD\b`. PERF: it
+// ran once per declared local, compiling (or fetching) a pattern per name; an
+// ASCII word is counted by countWordBoundaryMatches instead, which applies the
+// same \b test without the regexp engine.
+func countWordOccurrences(source string, word string) int {
+	if count, ok := countWordBoundaryMatches(source, word); ok {
+		return count
+	}
+	pattern := cachedPattern(`\b` + regexp.QuoteMeta(word) + `\b`)
+	return len(pattern.FindAllStringIndex(source, -1))
 }
 
 func scriptLocalDeclarationMatches(source string) [][]int {
@@ -110,9 +127,4 @@ func lineEnd(source string, from int) int {
 		return from + idx
 	}
 	return len(source)
-}
-
-func countWordOccurrences(source string, word string) int {
-	pattern := cachedPattern(`\b` + regexp.QuoteMeta(word) + `\b`)
-	return len(pattern.FindAllStringIndex(source, -1))
 }

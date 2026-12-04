@@ -104,11 +104,16 @@ func environmentBranchLine(text string) int {
 // entering the regexp engine.
 var branchKeywords = []string{"if", "switch", "case", "when"}
 
+// environmentBranchLineIsDeploymentDecision requires both the branch pattern
+// and the substring evidence below. It runs on every line of every eligible
+// file, so it tests the substring evidence first and only enters the regexp
+// engine for the rare line that has it; both are pure, so the order does not
+// change the result.
 func environmentBranchLineIsDeploymentDecision(line string) bool {
-	if !environmentBranchPattern.MatchString(line) {
-		return false
-	}
-	lowered := strings.ToLower(line)
+	return environmentDecisionEvidence(strings.ToLower(line)) && environmentBranchPattern.MatchString(line)
+}
+
+func environmentDecisionEvidence(lowered string) bool {
 	if containsAny(lowered, []string{
 		"process.env", "node_env", "rails.env", "os.getenv", "os.getenv", "getenv(", "std::getenv",
 	}) {

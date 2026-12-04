@@ -87,6 +87,24 @@ func (p *gatedPattern) matchString(line string, ascii bool) bool {
 	return p.gatePasses(line, ascii) && p.re.MatchString(line)
 }
 
+// findStringSubmatch is FindStringSubmatch behind the literal gate: nil when
+// the gate rejects line, exactly as the regex would return.
+func (p *gatedPattern) findStringSubmatch(line string, ascii bool) []string {
+	if !p.gatePasses(line, ascii) {
+		return nil
+	}
+	return p.re.FindStringSubmatch(line)
+}
+
+// findAllStringSubmatch is FindAllStringSubmatch(line, -1) behind the literal
+// gate.
+func (p *gatedPattern) findAllStringSubmatch(line string, ascii bool) [][]string {
+	if !p.gatePasses(line, ascii) {
+		return nil
+	}
+	return p.re.FindAllStringSubmatch(line, -1)
+}
+
 // gatePasses reports whether line could match. False positives cost a wasted
 // regex run; false negatives would cost a finding, so every uncertainty here
 // resolves to true.
