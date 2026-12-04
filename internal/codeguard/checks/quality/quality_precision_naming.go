@@ -333,10 +333,15 @@ func isPluralName(name string) bool {
 	if trimmed == "" {
 		trimmed = name
 	}
-	if unitPluralExclusionPattern.MatchString(trimmed) || singularSNameExclusion(trimmed) {
+	// The trailing-"s" test is required for a plural, so it runs first; the
+	// unit exclusion regex then only sees names that could be plural.
+	if !strings.HasSuffix(trimmed, "s") {
 		return false
 	}
-	return strings.HasSuffix(trimmed, "s")
+	if unitPluralExclusionGate(trimmed) && unitPluralExclusionPattern.MatchString(trimmed) {
+		return false
+	}
+	return !singularSNameExclusion(trimmed)
 }
 
 // singularSNameExclusion covers names that end in "s" while being singular.
@@ -388,13 +393,15 @@ func adapterOrUtilityImplementationName(name string) bool {
 
 func missingUnit(name string, typ string, expr string) bool {
 	lowered := strings.ToLower(strings.Trim(name, "_$"))
-	if unitSuffixPattern.MatchString(lowered) || strings.HasSuffix(lowered, "count") || strings.HasSuffix(lowered, "total") ||
+	if unitSuffixGate(lowered) && unitSuffixPattern.MatchString(lowered) || strings.HasSuffix(lowered, "count") || strings.HasSuffix(lowered, "total") ||
 		strings.HasPrefix(lowered, "total") ||
 		lowered == "limit" || lowered == "defaultlimit" || lowered == "pagesize" || lowered == "page_size" ||
 		lowered == "size" || strings.Contains(lowered, "key") {
 		return false
 	}
-	looksMeasured := durationNamePattern.MatchString(lowered) || sizeNamePattern.MatchString(lowered) || moneyNamePattern.MatchString(lowered)
+	looksMeasured := durationNameGate(lowered) && durationNamePattern.MatchString(lowered) ||
+		sizeNameGate(lowered) && sizeNamePattern.MatchString(lowered) ||
+		moneyNameGate(lowered) && moneyNamePattern.MatchString(lowered)
 	if !looksMeasured {
 		return false
 	}

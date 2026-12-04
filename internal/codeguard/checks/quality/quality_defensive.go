@@ -166,7 +166,9 @@ func sourceDefensiveInvariantFindings(env support.Context, file string, source s
 	}
 	lines := strings.Split(strings.ReplaceAll(source, "\r\n", "\n"), "\n")
 	for idx := 0; idx < len(lines); idx++ {
-		if !structStartPattern.MatchString(lines[idx]) || !structuralStateContainerLine(lines[idx]) {
+		// Both tests must pass; the substring test runs first so most lines
+		// never reach the regex.
+		if !structuralStateContainerLine(lines[idx]) || !structStartPattern.MatchString(lines[idx]) {
 			continue
 		}
 		if structuralDataTransferContainerLine(lines[idx]) {
@@ -474,10 +476,9 @@ func integerOverflowLine(file string, fn precisionFunction, loweredBody string) 
 	if containsAny(loweredBody, []string{"maxint", "math.max", "checked", "saturating", "overflow", "limits<", "safeint"}) {
 		return 0, false
 	}
-	if !overflowSizeTermPattern.MatchString(loweredBody) {
-		return 0, false
-	}
-	if !resourceAllocationArithmeticContext(loweredBody) {
+	// Both tests must pass; the substring ones run before the regex.
+	if !resourceAllocationArithmeticContext(loweredBody) || !overflowSizeTermGate(loweredBody) ||
+		!overflowSizeTermPattern.MatchString(loweredBody) {
 		return 0, false
 	}
 	arithmetic := overflowArithmeticPattern
@@ -673,6 +674,11 @@ func nearbyBoundsGuard(statements []support.ParsedStatement, idx int, target str
 }
 
 func unsafeDefaultLine(statements []support.ParsedStatement, loweredBody string) (int, bool) {
+	// loweredBody lowers the statements joined by newlines, so a body the gate
+	// rejects holds no statement either pattern could match.
+	if !unsafeDefaultGate(loweredBody) {
+		return 0, false
+	}
 	for _, statement := range statements {
 		raw := strings.ToLower(firstNonEmptyString(statement.Raw, statement.Text))
 		if unsafeDefaultCandidate(raw) && unsafeDefaultIsSafetySensitive(raw, loweredBody) {
@@ -682,8 +688,10 @@ func unsafeDefaultLine(statements []support.ParsedStatement, loweredBody string)
 	return 0, false
 }
 
+// unsafeDefaultCandidate takes the lowered statement, which is also a valid
+// input for the shared literal gate.
 func unsafeDefaultCandidate(raw string) bool {
-	return unsafeEnvDefaultPattern.MatchString(raw) || unsafeConfigDefaultPattern.MatchString(raw)
+	return unsafeDefaultGate(raw) && (unsafeEnvDefaultPattern.MatchString(raw) || unsafeConfigDefaultPattern.MatchString(raw))
 }
 
 func unsafeDefaultIsSafetySensitive(line string, loweredBody string) bool {
@@ -696,26 +704,30 @@ func unsafeDefaultIsSafetySensitive(line string, loweredBody string) bool {
 }
 
 func nonExhaustiveBranchLine(fn precisionFunction, loweredBody string) (int, bool) {
-	if !switchLikePattern.MatchString(functionRawBody(fn)) || containsAny(loweredBody, []string{"default", "else", "unreachable", "assert_never", "exhaustive"}) {
+	if containsAny(loweredBody, []string{"default", "else", "unreachable", "assert_never", "exhaustive"}) ||
+		!switchLikeGate(loweredBody) || !switchLikePattern.MatchString(functionRawBody(fn)) {
 		return 0, false
 	}
 	return fn.StartLine, true
 }
 
+// uncheckedExternalResponseLine evaluates the cheap substring conditions before
+// the external-call regex; all of them must hold for a finding, so the order
+// does not change the result.
 func uncheckedExternalResponseLine(fn precisionFunction, loweredBody string) (int, bool) {
-	if !externalCallPattern.MatchString(functionRawBody(fn)) {
-		return 0, false
-	}
-	if urlProtocolAllowlistPattern(loweredBody) {
+	if !externalCallGate(loweredBody) || urlProtocolAllowlistPattern(loweredBody) {
 		return 0, false
 	}
 	if containsAny(loweredBody, []string{"status", ".ok", "err != nil", "if err", "error", "catch", "raise_for_status", "response_code"}) {
 		return 0, false
 	}
-	if containsAny(loweredBody, []string{".json", "readall", ".text", ".body", "json()"}) {
-		return firstPatternLine(fn, externalCallPattern), true
+	if !containsAny(loweredBody, []string{".json", "readall", ".text", ".body", "json()"}) {
+		return 0, false
 	}
-	return 0, false
+	if !externalCallPattern.MatchString(functionRawBody(fn)) {
+		return 0, false
+	}
+	return firstPatternLine(fn, externalCallPattern), true
 }
 
 func urlProtocolAllowlistPattern(loweredBody string) bool {
@@ -726,7 +738,7 @@ func urlProtocolAllowlistPattern(loweredBody string) bool {
 }
 
 func missingSchemaValidationLine(fn precisionFunction, loweredBody string) (int, bool) {
-	if !jsonDecodePattern.MatchString(functionRawBody(fn)) {
+	if !jsonDecodeGate(loweredBody) || !jsonDecodePattern.MatchString(functionRawBody(fn)) {
 		return 0, false
 	}
 	if genericJSONParserWrapper(fn) {
@@ -749,7 +761,7 @@ func genericJSONParserWrapper(fn precisionFunction) bool {
 }
 
 func missingResourceLimitLine(fn precisionFunction, loweredBody string) (int, bool) {
-	if !resourceReadPattern.MatchString(functionRawBody(fn)) {
+	if !resourceReadGate(loweredBody) || !resourceReadPattern.MatchString(functionRawBody(fn)) {
 		if line, ok := missingORMCollectionLimitLine(fn, loweredBody); ok {
 			return line, true
 		}
@@ -771,7 +783,7 @@ func missingResourceLimitLine(fn precisionFunction, loweredBody string) (int, bo
 }
 
 func missingORMCollectionLimitLine(fn precisionFunction, loweredBody string) (int, bool) {
-	if !ormCollectionReadPattern.MatchString(functionRawBody(fn)) {
+	if !ormCollectionReadGate(loweredBody) || !ormCollectionReadPattern.MatchString(functionRawBody(fn)) {
 		return 0, false
 	}
 	if resourceLimitProofPattern(loweredBody) {
@@ -829,10 +841,10 @@ func preFormDataContentLengthHelperGuard(loweredBody string) bool {
 }
 
 func invalidStateTransitionLine(fn precisionFunction, loweredBody string) (int, bool) {
-	if !stateAssignmentPattern.MatchString(functionRawBody(fn)) {
+	if containsAny(loweredBody, []string{"cantransition", "allowed", "from", "previous", "current", "validtransition", "state machine"}) {
 		return 0, false
 	}
-	if containsAny(loweredBody, []string{"cantransition", "allowed", "from", "previous", "current", "validtransition", "state machine"}) {
+	if !stateAssignmentGate(loweredBody) || !stateAssignmentPattern.MatchString(functionRawBody(fn)) {
 		return 0, false
 	}
 	return firstPatternLine(fn, stateAssignmentPattern), true

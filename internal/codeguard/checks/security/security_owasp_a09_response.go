@@ -11,12 +11,17 @@ import (
 var (
 	// Go: http.Error(w, err.Error(), ...) and fmt.Fprint*(w, ..., err) where
 	// the first argument is a conventionally named response writer.
-	goHTTPErrorRawPattern = regexp.MustCompile(`\bhttp\.Error\s*\(\s*[A-Za-z_]\w*\s*,\s*[A-Za-z_][\w.]*\.Error\s*\(\s*\)`)
-	goFprintRawErrPattern = regexp.MustCompile(`\bfmt\.Fprint(?:f|ln)?\s*\(\s*(?:w|wr|rw|res|resp|rsp|writer)\s*,[^)]*\berr\b`)
+	// These run on every masked line, so each is gated on its call name.
+	goHTTPErrorRawPattern = newGatedPattern("a09.raw-error-response.go-http-error",
+		`\bhttp\.Error\s*\(\s*[A-Za-z_]\w*\s*,\s*[A-Za-z_][\w.]*\.Error\s*\(\s*\)`, exactGate("http.Error"))
+	goFprintRawErrPattern = newGatedPattern("a09.raw-error-response.go-fprint",
+		`\bfmt\.Fprint(?:f|ln)?\s*\(\s*(?:w|wr|rw|res|resp|rsp|writer)\s*,[^)]*\berr\b`, exactGate("fmt.Fprint"))
 
 	// TS/JS: res/resp/response .send/.json/.end with an error-named identifier
 	// (optionally via .status(...) chaining, String(...), or .stack/.message).
-	scriptRawErrResponsePattern = regexp.MustCompile(`\b(?:res|resp|response)\s*(?:\.\s*status\s*\([^)]*\)\s*)?\.\s*(?:send|json|end)\s*\(\s*(?:String\s*\(\s*)?(?:err|error|e|ex)\b`)
+	scriptRawErrResponsePattern = newGatedPattern("a09.raw-error-response.script",
+		`\b(?:res|resp|response)\s*(?:\.\s*status\s*\([^)]*\)\s*)?\.\s*(?:send|json|end)\s*\(\s*(?:String\s*\(\s*)?(?:err|error|e|ex)\b`,
+		exactGate("res"))
 
 	pythonExceptPattern      = regexp.MustCompile(`^[ \t]*except\b([^:]*):`)
 	pythonExceptAliasPattern = regexp.MustCompile(`\bas\s+([A-Za-z_]\w*)`)
@@ -30,11 +35,12 @@ const unsanitizedErrorResponseMessage = "raw error value written to the HTTP res
 func unsanitizedErrorResponseFinding(env support.Context, line a09Line, excepts *pythonExceptTracker) *core.Finding {
 	switch line.language {
 	case a09LanguageGo:
-		if goHTTPErrorRawPattern.MatchString(line.masked) || goFprintRawErrPattern.MatchString(line.masked) {
+		// Exact gates: the ascii flag is unused, and false is the safe value.
+		if goHTTPErrorRawPattern.matchString(line.masked, false) || goFprintRawErrPattern.matchString(line.masked, false) {
 			return newA09Finding(env, line, "security.unsanitized-error-response", unsanitizedErrorResponseMessage)
 		}
 	case a09LanguageScript:
-		if scriptRawErrResponsePattern.MatchString(line.masked) {
+		if scriptRawErrResponsePattern.matchString(line.masked, false) {
 			return newA09Finding(env, line, "security.unsanitized-error-response", unsanitizedErrorResponseMessage)
 		}
 	case a09LanguagePython:

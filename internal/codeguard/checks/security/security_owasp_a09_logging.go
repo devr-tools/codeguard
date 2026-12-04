@@ -1,19 +1,26 @@
 package security
 
 import (
-	"regexp"
-
 	"github.com/devr-tools/codeguard/internal/codeguard/checks/support"
 	"github.com/devr-tools/codeguard/internal/codeguard/core"
 )
 
+// The logging-call patterns run on every masked source line; the leading \b
+// defeats RE2's literal-prefix scan, so each is gated on its receiver names
+// (see security_line_gates.go).
 var (
-	goLoggingCallPattern     = regexp.MustCompile(`\b(?:log|logger|slog|zap|logrus)\.(?:Print|Info|Error|Debug|Warn|Fatal|Panic)[A-Za-z]*\s*\(`)
-	pythonLoggingCallPattern = regexp.MustCompile(`\b(?:logging|logger|log)\.(?:debug|info|warning|warn|error|critical|exception|log)\s*\(|\bprint\s*\(`)
-	scriptLoggingCallPattern = regexp.MustCompile(`\b(?:console|logger|log)\.(?:log|info|warn|error|debug|trace|verbose)\s*\(`)
+	goLoggingCallPattern = newGatedPattern("a09.logging-call.go",
+		`\b(?:log|logger|slog|zap|logrus)\.(?:Print|Info|Error|Debug|Warn|Fatal|Panic)[A-Za-z]*\s*\(`,
+		exactGate("log.", "logger.", "zap.", "logrus."))
+	pythonLoggingCallPattern = newGatedPattern("a09.logging-call.python",
+		`\b(?:logging|logger|log)\.(?:debug|info|warning|warn|error|critical|exception|log)\s*\(|\bprint\s*\(`,
+		exactGate("logging.", "logger.", "log.", "print"))
+	scriptLoggingCallPattern = newGatedPattern("a09.logging-call.script",
+		`\b(?:console|logger|log)\.(?:log|info|warn|error|debug|trace|verbose)\s*\(`,
+		exactGate("console.", "logger.", "log."))
 )
 
-func a09LoggingCallPattern(language a09Language) *regexp.Regexp {
+func a09LoggingCallPattern(language a09Language) *gatedPattern {
 	switch language {
 	case a09LanguageGo:
 		return goLoggingCallPattern
@@ -44,8 +51,13 @@ func logSecretExposureFinding(env support.Context, line a09Line) *core.Finding {
 // of every pattern match on the masked line. Patterns must end at an opening
 // parenthesis; each span runs to the balancing close paren, or to the end of
 // the line for calls that continue on later lines.
-func callArgumentSpans(masked string, pattern *regexp.Regexp) [][2]int {
-	matches := pattern.FindAllStringIndex(masked, -1)
+func callArgumentSpans(masked string, pattern *gatedPattern) [][2]int {
+	// The patterns are exact-gated, so the ascii flag is unused; false is the
+	// conservative value.
+	if !pattern.gatePasses(masked, false) {
+		return nil
+	}
+	matches := pattern.re.FindAllStringIndex(masked, -1)
 	spans := make([][2]int, 0, len(matches))
 	for _, match := range matches {
 		start := match[1]
