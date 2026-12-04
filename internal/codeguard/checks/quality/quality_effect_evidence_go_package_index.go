@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"path/filepath"
 	"strings"
+	"sync"
 )
 
 type goPackageVariable struct {
@@ -20,6 +21,11 @@ type goPackageInfo struct {
 	importsByFile map[string]map[string]struct{}
 	types         map[string]ast.Expr
 	variables     map[string]goPackageVariable
+
+	// globals caches the shared global symbol layer built from types and
+	// variables; addFile resets it.
+	globalsMu sync.Mutex
+	globals   *goGlobalLayer
 }
 
 type goPackageIndex struct {
@@ -54,6 +60,9 @@ func (index *goPackageIndex) addFile(file string, fset *token.FileSet, parsed *a
 		}
 		index.packages[key] = pkg
 	}
+	pkg.globalsMu.Lock()
+	pkg.globals = nil
+	pkg.globalsMu.Unlock()
 	cleanFile := filepath.Clean(file)
 	index.fileToInfo[cleanFile] = pkg
 	pkg.importsByFile[cleanFile] = goFileImportNames(parsed)

@@ -16,7 +16,7 @@ func (resolver *goMutationResolver) walkExclusiveBranches(scope *goScope, statem
 	if !exhaustive || len(states) == 0 {
 		states = append(states, before)
 	}
-	resolver.flow.restore(resolver.flow.merge(before, states...))
+	resolver.flow.adopt(resolver.flow.merge(before, states...))
 }
 
 func goCaseFallsThrough(statement ast.Stmt) bool {
@@ -46,7 +46,7 @@ func (resolver *goMutationResolver) walkSwitchBranches(scope *goScope, statement
 	if !exhaustive || len(states) == 0 {
 		states = append(states, before)
 	}
-	resolver.flow.restore(resolver.flow.merge(before, states...))
+	resolver.flow.adopt(resolver.flow.merge(before, states...))
 }
 
 func goBranchesHaveDefault(statements []ast.Stmt) bool {
