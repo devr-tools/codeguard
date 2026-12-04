@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/devr-tools/codeguard/internal/codeguard/core"
+	"github.com/devr-tools/codeguard/internal/codeguard/scantiming"
 )
 
 //go:embed typescript_semantic_runner_core.js
@@ -86,6 +87,7 @@ func runTypeScriptSemanticRunner(ctx context.Context, input typeScriptSemanticIn
 	if err != nil {
 		return TypeScriptSemanticResults{}, err
 	}
+	defer scantiming.Start(ctx, scantiming.KindExternal, "node typescript-semantic")()
 	cmd := exec.CommandContext(ctx, "node", "-e", typeScriptSemanticRunner) //nolint:gosec // fixed node binary running an embedded constant script; input passed via stdin
 	cmd.Stdin = strings.NewReader(string(payload))
 	output, err := cmd.CombinedOutput()

@@ -31,6 +31,7 @@ type CommandOutput struct {
 // RunLimitedCommandCapture runs name like execlimit.Run and also returns
 // the last StderrTailMaxBytes of stderr, trimmed to StderrTailMaxLines lines.
 func RunLimitedCommandCapture(ctx context.Context, dir string, maxOutputBytes int, name string, args ...string) (CommandOutput, error) {
+	defer execlimit.StartTiming(ctx, name, args)()
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // caller validates untrusted args before invoking this bounded subprocess helper
 	cmd.Dir = dir
 	var buf bytes.Buffer

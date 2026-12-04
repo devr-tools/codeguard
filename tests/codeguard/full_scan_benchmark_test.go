@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	checksupport "github.com/devr-tools/codeguard/internal/codeguard/checks/support"
 	"github.com/devr-tools/codeguard/pkg/codeguard"
 )
 
@@ -23,25 +24,24 @@ func BenchmarkFullScanMixedGoTypeScriptRepository(b *testing.B) {
 		{name: "warm-cache", cacheEnabled: true, warmup: true},
 		{name: "cold-vendored-source", cacheEnabled: false, scanVendoredSource: true},
 	} {
+		cfg := fullScanBenchmarkConfig(root, tc.cacheEnabled, tc.scanVendoredSource)
+		// Go invokes the b.Run body more than once (b.N=1, then the real
+		// b.N), and the CPU profile covers every invocation, so the fixture
+		// check and the cache warm-up run only on the first one. The cache
+		// lives under root, so one warm-up serves every invocation.
+		prepared := false
 		b.Run(tc.name, func(b *testing.B) {
-			cfg := fullScanBenchmarkConfig(root, tc.cacheEnabled, tc.scanVendoredSource)
-			if tc.scanVendoredSource {
-				report, err := codeguard.RunWithOptions(context.Background(), cfg, codeguard.ScanOptions{Mode: codeguard.ScanModeFull})
-				if err != nil {
-					b.Fatalf("verify vendored benchmark fixture: %v", err)
-				}
-				if !benchmarkReportHasVendorFinding(report) {
-					b.Fatal("vendored benchmark case did not analyze vendored source")
-				}
-			}
-			if tc.warmup {
-				if _, err := codeguard.RunWithOptions(context.Background(), cfg, codeguard.ScanOptions{Mode: codeguard.ScanModeFull}); err != nil {
-					b.Fatalf("warm benchmark cache: %v", err)
-				}
+			if !prepared {
+				prepared = true
+				prepareFullScanBenchmarkCase(b, cfg, tc.scanVendoredSource, tc.warmup)
 			}
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
+				// Each CLI scan is a fresh process with an empty TypeScript
+				// semantic memo; reset it so iterations after the first do not
+				// skip the node pass.
+				checksupport.ResetTypeScriptSemanticCacheForTest()
 				report, err := codeguard.RunWithOptions(context.Background(), cfg, codeguard.ScanOptions{Mode: codeguard.ScanModeFull})
 				if err != nil {
 					b.Fatalf("full scan: %v", err)
@@ -51,6 +51,24 @@ func BenchmarkFullScanMixedGoTypeScriptRepository(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func prepareFullScanBenchmarkCase(b *testing.B, cfg codeguard.Config, verifyVendored bool, warmup bool) {
+	b.Helper()
+	if verifyVendored {
+		report, err := codeguard.RunWithOptions(context.Background(), cfg, codeguard.ScanOptions{Mode: codeguard.ScanModeFull})
+		if err != nil {
+			b.Fatalf("verify vendored benchmark fixture: %v", err)
+		}
+		if !benchmarkReportHasVendorFinding(report) {
+			b.Fatal("vendored benchmark case did not analyze vendored source")
+		}
+	}
+	if warmup {
+		if _, err := codeguard.RunWithOptions(context.Background(), cfg, codeguard.ScanOptions{Mode: codeguard.ScanModeFull}); err != nil {
+			b.Fatalf("warm benchmark cache: %v", err)
+		}
 	}
 }
 

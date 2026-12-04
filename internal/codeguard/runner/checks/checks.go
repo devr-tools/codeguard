@@ -12,6 +12,7 @@ import (
 	checkSupport "github.com/devr-tools/codeguard/internal/codeguard/checks/support"
 	"github.com/devr-tools/codeguard/internal/codeguard/core"
 	runnersupport "github.com/devr-tools/codeguard/internal/codeguard/runner/support"
+	"github.com/devr-tools/codeguard/internal/codeguard/scantiming"
 )
 
 // Build runs every enabled section and returns their results in the fixed
@@ -52,9 +53,11 @@ func Build(ctx context.Context, sc runnersupport.Context) []core.SectionResult {
 			// cache) so the corpus can attribute target listings to it.
 			sectionSC := sc.ForSection(def.id)
 			checkEnv := buildCheckContext(ctx, sectionSC, baseFiles, facades)
+			stopTiming := sc.Timings.Start(scantiming.KindSection, def.id)
 			result, panicked := SafeRun(def.id, def.name, func() core.SectionResult {
 				return def.run(ctx, sectionSC, checkEnv)
 			})
+			stopTiming()
 			if panicked {
 				notifyRecoveredSection(sc, result)
 			}
@@ -226,9 +229,11 @@ func buildCheckContext(ctx context.Context, sc runnersupport.Context, baseFiles 
 		ReadBaseFile: baseFiles.Read,
 		ChangedFiles: runnersupport.ChangedDiffFiles(sc),
 		VisitTargetFiles: func(target core.TargetConfig, include func(string) bool, visit func(rel string, data []byte)) {
+			defer startTargetPassTiming(sc)()
 			runnersupport.VisitTargetFiles(sc, target, include, visit)
 		},
 		VisitTargetFilesOrdered: func(target core.TargetConfig, include func(string) bool, visit func(rel string, data []byte) func()) {
+			defer startTargetPassTiming(sc)()
 			runnersupport.VisitTargetFilesOrdered(sc, target, include, visit)
 		},
 		ListTargetFiles: func(target core.TargetConfig) ([]string, error) {

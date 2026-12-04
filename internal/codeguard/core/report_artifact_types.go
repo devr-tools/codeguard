@@ -19,6 +19,7 @@ type Artifact struct {
 	PRHotspots       *PRHotspotsArtifact       `json:"pr_hotspots,omitempty"`
 	PRSummary        *PRSummaryArtifact        `json:"pr_summary,omitempty"`
 	WaiverAudit      *WaiverAuditArtifact      `json:"waiver_audit,omitempty"`
+	ScanTimings      *ScanTimingsArtifact      `json:"scan_timings,omitempty"`
 }
 
 const (

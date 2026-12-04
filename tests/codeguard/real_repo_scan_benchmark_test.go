@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	checksupport "github.com/devr-tools/codeguard/internal/codeguard/checks/support"
 	"github.com/devr-tools/codeguard/pkg/codeguard"
 )
 
@@ -48,13 +49,22 @@ func BenchmarkRealRepositoryFullScan(b *testing.B) {
 					cfg.Cache.Enabled = &variant.cacheEnabled
 					cfg.Cache.Path = filepath.Join(b.TempDir(), "benchmark-cache.json")
 					if variant.cacheEnabled {
-						if _, err := codeguard.RunWithOptions(context.Background(), cfg, codeguard.ScanOptions{Mode: codeguard.ScanModeFull}); err != nil {
-							b.Fatalf("warm cache for %s: %v", bc.name, err)
-						}
+						// Go re-invokes this body (b.N=1, then the real b.N, and
+						// once per -count), and the CPU profile covers all of
+						// it. Warming a fresh cache on each invocation would put
+						// a cold scan into every warm-cache profile, so the warm
+						// scan runs once per case and later invocations only
+						// copy its cache file.
+						seedWarmBenchmarkCache(b, bc, cfg)
 					}
 					b.ReportAllocs()
 					b.ResetTimer()
 					for i := 0; i < b.N; i++ {
+						// Every `codeguard scan` is a fresh process. Without this
+						// reset each iteration after the first would replay the
+						// in-memory TypeScript semantic results and skip the
+						// node pass.
+						checksupport.ResetTypeScriptSemanticCacheForTest()
 						if _, err := codeguard.RunWithOptions(context.Background(), cfg, codeguard.ScanOptions{Mode: codeguard.ScanModeFull}); err != nil {
 							b.Fatalf("full scan %s: %v", bc.name, err)
 						}
@@ -65,9 +75,38 @@ func BenchmarkRealRepositoryFullScan(b *testing.B) {
 	}
 }
 
+// warmBenchmarkCaches holds, per benchmark case, the scan cache file a warm-up
+// scan produced, so the warm-up runs once per process rather than once per
+// b.Run invocation. Sub-benchmarks that do not call b.RunParallel run one at a
+// time, so it needs no lock.
+var warmBenchmarkCaches = map[string][]byte{}
+
+// seedWarmBenchmarkCache leaves a warm scan cache at cfg.Cache.Path: the first
+// call for a case scans to produce it, later calls copy the saved bytes.
+func seedWarmBenchmarkCache(b *testing.B, bc realBenchmarkCase, cfg codeguard.Config) {
+	b.Helper()
+	if data, ok := warmBenchmarkCaches[bc.key]; ok {
+		if err := os.WriteFile(cfg.Cache.Path, data, 0o600); err != nil {
+			b.Fatalf("seed warm cache for %s: %v", bc.name, err)
+		}
+		return
+	}
+	if _, err := codeguard.RunWithOptions(context.Background(), cfg, codeguard.ScanOptions{Mode: codeguard.ScanModeFull}); err != nil {
+		b.Fatalf("warm cache for %s: %v", bc.name, err)
+	}
+	data, err := os.ReadFile(cfg.Cache.Path)
+	if err != nil {
+		b.Fatalf("read warm cache for %s: %v", bc.name, err)
+	}
+	warmBenchmarkCaches[bc.key] = data
+}
+
 type realBenchmarkCase struct {
 	name string
-	cfg  codeguard.Config
+	// key identifies the case's source (config path or repository root),
+	// since two cases can share a display name.
+	key string
+	cfg codeguard.Config
 }
 
 func realBenchmarkCases(tb testing.TB) []realBenchmarkCase {
@@ -79,10 +118,10 @@ func realBenchmarkCases(tb testing.TB) []realBenchmarkCase {
 			tb.Fatalf("load benchmark config %q: %v", path, err)
 		}
 		cfg.Output.Format = "json"
-		cases = append(cases, realBenchmarkCase{name: benchmarkCaseName(path), cfg: cfg})
+		cases = append(cases, realBenchmarkCase{name: benchmarkCaseName(path), key: "config:" + path, cfg: cfg})
 	}
 	for _, root := range benchmarkEnvPaths("CODEGUARD_BENCH_REPOS") {
-		cases = append(cases, realBenchmarkCase{name: filepath.Base(root), cfg: defaultBenchmarkConfig(root)})
+		cases = append(cases, realBenchmarkCase{name: filepath.Base(root), key: "repo:" + root, cfg: defaultBenchmarkConfig(root)})
 	}
 	return cases
 }
