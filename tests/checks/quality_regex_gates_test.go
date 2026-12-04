@@ -580,53 +580,72 @@ func expandGateSamples(re *syntax.Regexp) ([]string, error) {
 	case syntax.OpLiteral:
 		return []string{string(re.Rune)}, nil
 	case syntax.OpCharClass:
-		runes := gateClassSampleRunes(re.Rune)
-		if len(runes) == 0 {
-			return nil, fmt.Errorf("character class with no runes")
-		}
-		samples := make([]string, 0, len(runes))
-		for _, r := range runes {
-			samples = append(samples, string(r))
-		}
-		return samples, nil
+		return expandGateCharClass(re)
 	case syntax.OpAnyChar, syntax.OpAnyCharNotNL:
 		return []string{"x"}, nil
 	case syntax.OpCapture:
 		return expandGateSamples(re.Sub[0])
 	case syntax.OpConcat:
-		out := []string{""}
-		for _, sub := range re.Sub {
-			parts, err := expandGateSamples(sub)
-			if err != nil {
-				return nil, err
-			}
-			if len(parts) == 0 {
-				parts = []string{""}
-			}
-			next := make([]string, 0, len(out)*len(parts))
-			for _, prefix := range out {
-				for _, part := range parts {
-					next = append(next, prefix+part)
-				}
-			}
-			if len(next) > maxGateSamples {
-				return nil, fmt.Errorf("expands to more than %d samples", maxGateSamples)
-			}
-			out = next
-		}
-		return out, nil
+		return expandGateConcat(re)
 	case syntax.OpAlternate:
-		var out []string
-		for _, sub := range re.Sub {
-			samples, err := expandGateSamples(sub)
-			if err != nil {
-				return nil, err
-			}
-			out = append(out, samples...)
+		return expandGateAlternate(re)
+	case syntax.OpStar, syntax.OpQuest, syntax.OpPlus, syntax.OpRepeat:
+		return expandGateRepetition(re)
+	default:
+		return nil, fmt.Errorf("unsupported regexp op %v", re.Op)
+	}
+}
+
+func expandGateCharClass(re *syntax.Regexp) ([]string, error) {
+	runes := gateClassSampleRunes(re.Rune)
+	if len(runes) == 0 {
+		return nil, fmt.Errorf("character class with no runes")
+	}
+	samples := make([]string, 0, len(runes))
+	for _, r := range runes {
+		samples = append(samples, string(r))
+	}
+	return samples, nil
+}
+
+func expandGateConcat(re *syntax.Regexp) ([]string, error) {
+	out := []string{""}
+	for _, sub := range re.Sub {
+		parts, err := expandGateSamples(sub)
+		if err != nil {
+			return nil, err
 		}
-		return out, nil
-	case syntax.OpStar, syntax.OpQuest:
-		return expandGateRepeat(re.Sub[0], 0, 1)
+		if len(parts) == 0 {
+			parts = []string{""}
+		}
+		next := make([]string, 0, len(out)*len(parts))
+		for _, prefix := range out {
+			for _, part := range parts {
+				next = append(next, prefix+part)
+			}
+		}
+		if len(next) > maxGateSamples {
+			return nil, fmt.Errorf("expands to more than %d samples", maxGateSamples)
+		}
+		out = next
+	}
+	return out, nil
+}
+
+func expandGateAlternate(re *syntax.Regexp) ([]string, error) {
+	var out []string
+	for _, sub := range re.Sub {
+		samples, err := expandGateSamples(sub)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, samples...)
+	}
+	return out, nil
+}
+
+func expandGateRepetition(re *syntax.Regexp) ([]string, error) {
+	switch re.Op {
 	case syntax.OpPlus:
 		return expandGateRepeat(re.Sub[0], 1, 2)
 	case syntax.OpRepeat:
@@ -635,8 +654,8 @@ func expandGateSamples(re *syntax.Regexp) ([]string, error) {
 			high = re.Max
 		}
 		return expandGateRepeat(re.Sub[0], re.Min, high)
-	default:
-		return nil, fmt.Errorf("unsupported regexp op %v", re.Op)
+	default: // OpStar, OpQuest
+		return expandGateRepeat(re.Sub[0], 0, 1)
 	}
 }
 

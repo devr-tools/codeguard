@@ -393,19 +393,32 @@ func adapterOrUtilityImplementationName(name string) bool {
 
 func missingUnit(name string, typ string, expr string) bool {
 	lowered := strings.ToLower(strings.Trim(name, "_$"))
-	if unitSuffixGate(lowered) && unitSuffixPattern.MatchString(lowered) || strings.HasSuffix(lowered, "count") || strings.HasSuffix(lowered, "total") ||
-		strings.HasPrefix(lowered, "total") ||
-		lowered == "limit" || lowered == "defaultlimit" || lowered == "pagesize" || lowered == "page_size" ||
-		lowered == "size" || strings.Contains(lowered, "key") {
-		return false
-	}
-	looksMeasured := durationNameGate(lowered) && durationNamePattern.MatchString(lowered) ||
-		sizeNameGate(lowered) && sizeNamePattern.MatchString(lowered) ||
-		moneyNameGate(lowered) && moneyNamePattern.MatchString(lowered)
-	if !looksMeasured {
+	if unitExemptName(lowered) || !measuredQuantityName(lowered) {
 		return false
 	}
 	return scalarTypePattern.MatchString(typ) || numericExpr(expr)
+}
+
+// unitExemptName reports names that already carry a unit, or that count or
+// key things rather than measure them.
+func unitExemptName(lowered string) bool {
+	if unitSuffixGate(lowered) && unitSuffixPattern.MatchString(lowered) {
+		return true
+	}
+	switch lowered {
+	case "limit", "defaultlimit", "pagesize", "page_size", "size":
+		return true
+	}
+	return strings.HasSuffix(lowered, "count") || strings.HasSuffix(lowered, "total") ||
+		strings.HasPrefix(lowered, "total") || strings.Contains(lowered, "key")
+}
+
+// measuredQuantityName reports names that look like a duration, size or money
+// amount and so should say which unit they hold.
+func measuredQuantityName(lowered string) bool {
+	return durationNameGate(lowered) && durationNamePattern.MatchString(lowered) ||
+		sizeNameGate(lowered) && sizeNamePattern.MatchString(lowered) ||
+		moneyNameGate(lowered) && moneyNamePattern.MatchString(lowered)
 }
 
 func numericExpr(expr string) bool {

@@ -13,3 +13,5 @@ How to set up, run, and work with this project locally. Non-obvious dependencies
 
   Set `GOTOOLCHAIN` from `golangci-lint --version`, not from go.mod.
 - **golangci-lint takes a global lock** and aborts with `parallel golangci-lint is running` when runs overlap across worktrees or agents. Serialise runs, or give each its own `GOLANGCI_LINT_CACHE`. It is never a code problem.
+- **Profile scans with `codeguard scan -timings` first.** It breaks wall time down by phase, section, per-file pass (with cache hit/miss counts), whole-target pass and subprocess. `-cpuprofile` and `make bench-cpu` profiles leave out subprocess time (node TypeScript runner, govulncheck, toolchain builds), which can be most of a TypeScript scan.
+- **TypeScript semantic results are cached on disk, keyed on every file the node runner read or probed.** A warm scan skips node only when all of those inputs still match. With `cache.enabled=false`, node runs once per scan. When benchmarking a TS repo cold, disable the cache. Deleting only the in-memory state isn't enough.
